@@ -27,6 +27,40 @@ def format_bjt(dt: datetime | None) -> str:
 
 
 @dataclass
+class GlobalCommodityQuote:
+    """Overnight global benchmark commodity / macro quote with lightweight technical trigger."""
+
+    symbol: str
+    name: str
+    group: str
+    domestic_map: str
+    trade_date: str
+    close: float
+    chg_1d_pct: float
+    chg_5d_pct: float
+    chg_20d_pct: float
+    dist_ma20_pct: float
+    pos_20d_pct: float
+    tech_alert: str
+
+    def to_prompt_dict(self) -> dict[str, Any]:
+        return {
+            "symbol": self.symbol,
+            "name": self.name,
+            "group": self.group,
+            "domestic_map": self.domestic_map,
+            "trade_date": self.trade_date,
+            "close": round(self.close, 2),
+            "chg_1d_pct": round(self.chg_1d_pct, 2),
+            "chg_5d_pct": round(self.chg_5d_pct, 2),
+            "chg_20d_pct": round(self.chg_20d_pct, 2),
+            "dist_ma20_pct": round(self.dist_ma20_pct, 2),
+            "pos_20d_pct": round(self.pos_20d_pct, 1),
+            "tech_alert": self.tech_alert,
+        }
+
+
+@dataclass
 class AIAssetQuote:
     """Overnight / latest US close price metrics for a tracked AI asset."""
 
@@ -131,6 +165,9 @@ class BriefingReport:
     entries_by_category: dict[str, list[StructuredEntry]]
     raw_items_by_category: dict[str, list[NewsItem]]
     source_statuses: list[SourceStatus]
+    global_commodities: list[GlobalCommodityQuote] = field(default_factory=list)
+    commodity_commentary: list[str] = field(default_factory=list)
+    morning_open_mapping: list[str] = field(default_factory=list)
     ai_quotes: list[AIAssetQuote] = field(default_factory=list)
     ai_commentary: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)

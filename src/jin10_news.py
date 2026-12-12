@@ -11,7 +11,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from .fetchers import strip_html
+from .fetchers import (
+    adjust_gnews_window_url,
+    http_get_text,
+    parse_rss_items,
+    strip_html,
+)
 from .models import BJT
 from .processor import is_near_duplicate
 
@@ -72,9 +77,11 @@ MACRO_COMMODITY_KEYWORDS = (
 class FlashNewsItem:
     news_id: str
     time_bjt: datetime
-    source: str  # "金十数据" | "东方财富商品快讯"
+    source: str  # e.g. "国内交易所/部委官方定向" | "EIA Press Releases" | "金十数据" | "东方财富商品快讯"
     content: str
     important: bool = False
+    source_tier: str = "财经快讯"  # "官方/交易所" | "国际官方" | "行业权威" | "财经权威" | "财经快讯"
+    url: str = ""
     matched_symbols: list[str] = field(default_factory=list)
     matched_sectors: list[str] = field(default_factory=list)
 
@@ -86,6 +93,7 @@ class FlashNewsItem:
         return {
             "time": self.time_str,
             "source": self.source,
+            "source_tier": self.source_tier,
             "important": self.important,
             "symbols": self.matched_symbols,
             "sectors": self.matched_sectors,
@@ -278,46 +286,162 @@ def fetch_eastmoney_commodity_flashes(
         return items, f"FAIL（{type(exc).__name__}: {exc}）"
 
 
+def fetch_official_and_authoritative_news(
+    *,
+    config: dict[str, Any],
+    window_start_bjt: datetime,
+    window_end_bjt: datetime,
+) -> tuple[list[FlashNewsItem], list[str]]:
+    """Fetch official exchange/agency RSS (EIA/Mining/OilPrice/CN exchanges) & Sina futures roll."""
+    src_cfg = config.get("official_news_sources") or {}
+    timeout = int(config.get("request_timeout_seconds", 15))
+    lookback_hours = max(
+        1, int(round((window_end_bjt - window_start_bjt).total_seconds() / 3600))
+    )
+    items: list[FlashNewsItem] = []
+    notes: list[str] = []
+
+    # 1. Sina Futures Roll API
+    sina_cfg = src_cfg.get("sina_futures_roll") or {}
+    if sina_cfg.get("enabled"):
+        name = sina_cfg["name"]
+        tier = sina_cfg.get("source_tier", "财经权威")
+        try:
+            raw_txt = http_get_text(sina_cfg["url"], timeout=timeout, retries=2)
+            arr = (json.loads(raw_txt).get("result") or {}).get("data") or []
+            cnt = 0
+            for idx, row in enumerate(arr):
+                ctime = row.get("ctime")
+                if not ctime:
+                    continue
+                dt = datetime.fromtimestamp(int(ctime), tz=BJT)
+                if dt < window_start_bjt or dt > window_end_bjt:
+                    continue
+                title = strip_html(str(row.get("title") or ""))
+                intro = strip_html(str(row.get("intro") or ""))
+                media = str(row.get("media_name") or "").strip()
+                content = f"【{title}】{intro}" if (intro and intro not in title) else title
+                if media and media not in content:
+                    content = f"{content}（{media}）"
+                if len(content) < 10:
+                    continue
+                items.append(
+                    FlashNewsItem(
+                        news_id=f"sina_{row.get('docid', idx)}",
+                        time_bjt=dt,
+                        source=name,
+                        source_tier=tier,
+                        content=content[:320],
+                        url=str(row.get("url") or ""),
+                        important=False,
+                    )
+                )
+                cnt += 1
+            notes.append(f"{name}: OK（{cnt} 条）")
+        except Exception as exc:
+            notes.append(f"{name}: FAIL（{type(exc).__name__}）")
+
+    # 2. Official & Authoritative RSS feeds (CN exchanges/ministries, EIA, OPEC/USDA/LME, Mining, OilPrice)
+    for feed in src_cfg.get("rss_feeds") or []:
+        if not feed.get("enabled"):
+            continue
+        name = feed["name"]
+        tier = feed.get("source_tier", "官方/权威")
+        url = adjust_gnews_window_url(feed["url"], lookback_hours)
+        is_off = tier in ("官方/交易所", "国际官方")
+        try:
+            xml_text = http_get_text(url, timeout=timeout, retries=2)
+            parsed = parse_rss_items(
+                xml_text,
+                category="commodity_official",
+                source_name=name,
+                is_official=is_off,
+            )
+            cnt = 0
+            for it in parsed:
+                dt_bjt = it.published_at.astimezone(BJT)
+                if dt_bjt < window_start_bjt or dt_bjt > window_end_bjt:
+                    continue
+                body = it.summary.replace("\n", " ").strip()
+                content = (
+                    f"{it.title} — {body[:180]}"
+                    if (body and it.title.lower()[:30] not in body.lower()[:60])
+                    else it.title
+                )
+                items.append(
+                    FlashNewsItem(
+                        news_id=f"off_{it.item_id}",
+                        time_bjt=dt_bjt,
+                        source=it.source_name,
+                        source_tier=tier,
+                        content=content[:320],
+                        url=it.url,
+                        important=is_off,
+                    )
+                )
+                cnt += 1
+            notes.append(f"{name}: OK（{cnt} 条）")
+        except Exception as exc:
+            notes.append(f"{name}: FAIL（{type(exc).__name__}）")
+
+    return items, notes
+
+
+TIER_PRIORITY = {
+    "官方/交易所": 0,
+    "国际官方": 1,
+    "行业权威": 2,
+    "财经权威": 3,
+    "财经快讯": 4,
+}
+
+
 def filter_and_match_flashes(
     raw_flashes: list[FlashNewsItem],
     config: dict[str, Any],
 ) -> tuple[list[FlashNewsItem], dict[str, list[FlashNewsItem]]]:
-    """Filter promo spam, keep commodity/macro relevant items, deduplicate, and match to varieties."""
+    """Filter promo spam, keep commodity/macro relevant items, deduplicate, and match to domestic & global varieties."""
     promo_blocks = [kw.lower() for kw in config.get("promo_block_keywords", [])]
-    varieties = config.get("varieties", [])
+    all_varieties = list(config.get("varieties", [])) + list(
+        config.get("global_varieties", [])
+    )
 
-    # Prioritize Jin10 first, then important items, then newest first
+    # Prioritize official/exchange/international agency sources first, then Jin10 important, then newest
     ordered = sorted(
         raw_flashes,
-        key=lambda x: (x.source != "金十数据", not x.important, -x.time_bjt.timestamp()),
+        key=lambda x: (
+            TIER_PRIORITY.get(x.source_tier, 5),
+            x.source != "金十数据",
+            not x.important,
+            -x.time_bjt.timestamp(),
+        ),
     )
 
     kept: list[FlashNewsItem] = []
-    by_symbol: dict[str, list[FlashNewsItem]] = {v["symbol"]: [] for v in varieties}
+    by_symbol: dict[str, list[FlashNewsItem]] = {v["symbol"]: [] for v in all_varieties}
 
     for item in ordered:
         text_lower = item.content.lower()
         if any(bad in text_lower for bad in promo_blocks):
             continue
-        # Skip multi-item daily news digest blocks unrelated to commodities
         if item.content.startswith("国内新闻 1.") or "贺岁档" in item.content:
             continue
 
         matched_syms: list[str] = []
         matched_secs: list[str] = []
-        for v in varieties:
+        for v in all_varieties:
             if any(_keyword_in_text(kw, item.content) for kw in v.get("keywords", [])):
                 matched_syms.append(v["symbol"])
                 if v["sector"] not in matched_secs:
                     matched_secs.append(v["sector"])
 
+        is_official_tier = item.source_tier in ("官方/交易所", "国际官方", "行业权威")
         is_macro_commodity = any(
             _keyword_in_text(kw, item.content) for kw in MACRO_COMMODITY_KEYWORDS
         )
-        if not matched_syms and not (item.important and is_macro_commodity):
+        if not matched_syms and not is_official_tier and not (item.important and is_macro_commodity):
             continue
 
-        # Deduplicate near-identical flash headlines
         if any(is_near_duplicate(item.content[:100], existing.content[:100], threshold=0.65) for existing in kept):
             continue
 
@@ -328,6 +452,11 @@ def filter_and_match_flashes(
             if len(by_symbol[sym]) < 4:
                 by_symbol[sym].append(item)
 
-    # Chronological newest first for display
-    kept.sort(key=lambda x: (-int(x.important), -x.time_bjt.timestamp()))
+    kept.sort(
+        key=lambda x: (
+            TIER_PRIORITY.get(x.source_tier, 5),
+            -int(x.important),
+            -x.time_bjt.timestamp(),
+        )
+    )
     return kept, by_symbol

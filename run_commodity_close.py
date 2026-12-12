@@ -1,4 +1,4 @@
-"""CLI entrypoint for the daily 16:00 BJT domestic commodity post-close briefing."""
+"""CLI entrypoint for the daily 16:00 BJT domestic + global commodity post-close briefing."""
 
 from __future__ import annotations
 
@@ -14,12 +14,18 @@ from src.commodity_formatter import (
     render_commodity_html,
     render_commodity_markdown,
 )
-from src.commodity_market import fetch_domestic_technicals, fetch_macro_anchors
+from src.commodity_market import (
+    compute_cross_variety_ratios,
+    fetch_domestic_technicals,
+    fetch_global_commodity_technicals,
+    fetch_macro_anchors,
+)
 from src.commodity_summarizer import summarize_commodity_close
 from src.env_loader import get_bool_env, get_int_env, load_dotenv
 from src.jin10_news import (
     fetch_eastmoney_commodity_flashes,
     fetch_jin10_flashes,
+    fetch_official_and_authoritative_news,
     filter_and_match_flashes,
 )
 from src.models import BJT
@@ -28,12 +34,12 @@ from src.notifiers import send_email_message
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="每天 16:00 国内商品期货收盘后，采集 44 个活跃主力品种技术形态与金十数据快讯并发送邮件复盘。"
+        description="每天 16:00 收盘后，采集国内 44 + 海外 10 大商品技术形态、跨品种比价及多源官方/快讯消息流并发送邮件复盘。"
     )
     parser.add_argument(
         "--config",
         default="commodities_config.json",
-        help="品种与快讯配置文件路径（默认: commodities_config.json）",
+        help="品种与信息流配置文件路径（默认: commodities_config.json）",
     )
     parser.add_argument(
         "--env-file",
@@ -44,7 +50,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--hours",
         type=int,
         default=None,
-        help="金十快讯回溯小时数（默认 24 小时）",
+        help="消息流回溯小时数（默认 24 小时）",
     )
     parser.add_argument(
         "--model",
@@ -106,33 +112,47 @@ def main(argv: list[str] | None = None) -> int:
     now_bjt = now_utc.astimezone(BJT)
     today_bjt = now_bjt.strftime("%Y-%m-%d")
 
-    print(f"[1/5] 采集国内 {len(config.get('varieties', []))} 个活跃商品主力 K 线并计算技术形态...")
-    varieties, market_errors = fetch_domestic_technicals(config)
+    print(
+        f"[1/5] 采集国内 {len(config.get('varieties', []))} 个活跃主力品种 K 线并计算技术形态与比价..."
+    )
+    varieties, klines, market_errors = fetch_domestic_technicals(config)
     if not varieties:
         print("错误: 未能获取任何国内商品行情数据。", market_errors)
         return 1
 
-    # Determine canonical market trade date (majority latest trade_date across varieties)
     date_counts = Counter(v.trade_date for v in varieties)
     market_date = date_counts.most_common(1)[0][0]
-    print(f"  - 成功计算 {len(varieties)} 个品种技术指标 | 最新收盘交易日: {market_date}")
-    if market_errors:
-        print(f"  - 局部行情告警 ({len(market_errors)} 条): {market_errors[:3]}")
+    cross_ratios = compute_cross_variety_ratios(klines)
+    print(
+        f"  - 成功计算 {len(varieties)} 个国内品种 + {len(cross_ratios)} 组跨品种比价 | 最新收盘日: {market_date}"
+    )
 
     if skip_non_trading and market_date != today_bjt:
         print(
-            f"[跳过] 今日 ({today_bjt}) 非国内期货交易日或收盘行情尚未更新（最新交易日 {market_date}），已自动跳过发信以节省 API 与 Actions 额度。"
+            f"[跳过] 今日 ({today_bjt}) 非国内期货交易日或收盘行情尚未更新（最新交易日 {market_date}），已自动跳过发信。"
         )
         return 0
 
-    print("[2/5] 抓取外盘宏观与大宗商品跨资产锚定...")
+    print(
+        f"[2/5] 抓取海外 {len(config.get('global_varieties', []))} 大基准商品技术形态与宏观锚定..."
+    )
+    global_varieties, global_errors = fetch_global_commodity_technicals(config)
     macro_anchors = fetch_macro_anchors(config)
-    print(f"  - 获取外盘锚定 {len(macro_anchors)} 项")
+    print(
+        f"  - 获取海外商品 {len(global_varieties)} 项、宏观锚定 {len(macro_anchors)} 项"
+    )
+    if global_errors:
+        print(f"  - 海外局部告警: {global_errors[:3]}")
 
     window_end_bjt = now_bjt
     window_start_bjt = window_end_bjt - timedelta(hours=lookback_hours)
     print(
-        f"[3/5] 抓取金十数据与东方财富商品快讯（{window_start_bjt.strftime('%m-%d %H:%M')} ～ {window_end_bjt.strftime('%m-%d %H:%M')} BJT）..."
+        f"[3/5] 采集多源官方/权威与快讯信息流（{window_start_bjt.strftime('%m-%d %H:%M')} ～ {window_end_bjt.strftime('%m-%d %H:%M')} BJT）..."
+    )
+    official_items, official_notes = fetch_official_and_authoritative_news(
+        config=config,
+        window_start_bjt=window_start_bjt,
+        window_end_bjt=window_end_bjt,
     )
     jin10_items, jin10_status = fetch_jin10_flashes(
         window_start_bjt=window_start_bjt,
@@ -147,21 +167,30 @@ def main(argv: list[str] | None = None) -> int:
         max_pages=int(config.get("eastmoney_max_pages", 2)),
         timeout=int(config.get("request_timeout_seconds", 15)),
     )
+    for note in official_notes:
+        print(f"  - {note}")
     print(f"  - 金十数据: {jin10_status}")
     print(f"  - 东方财富商品快讯: {em_status}")
 
-    flashes, flashes_by_symbol = filter_and_match_flashes(jin10_items + em_items, config)
+    flashes, flashes_by_symbol = filter_and_match_flashes(
+        official_items + jin10_items + em_items, config
+    )
+    official_kept = sum(
+        1 for f in flashes if f.source_tier in ("官方/交易所", "国际官方", "行业权威")
+    )
     matched_var_cnt = sum(1 for v_list in flashes_by_symbol.values() if v_list)
-    print(f"  - 清洗去重后保留商品相关快讯 {len(flashes)} 条，命中 {matched_var_cnt} 个具体品种")
+    print(
+        f"  - 去重后保留 {len(flashes)} 条（含官方/行业权威 {official_kept} 条），命中 {matched_var_cnt} 个国内外品种"
+    )
 
     source_notes = [
-        f"行情来源：新浪财经国内主力连续日线（覆盖 {len(varieties)} 品种，最新收盘日 {market_date}）",
-        f"快讯来源：金十数据 {jin10_status}；东方财富商品快讯 {em_status}",
+        f"行情来源：新浪国内主力连续日线（{len(varieties)} 品种，截至 {market_date}）+ Yahoo Finance 海外基准（{len(global_varieties)} 品种）",
+        "多源信息流：" + "；".join(official_notes + [f"金十数据 {jin10_status}", f"东方财富 {em_status}"]),
     ]
-    if market_errors:
-        source_notes.append(f"行情局部异常：{'; '.join(market_errors[:3])}")
+    if market_errors or global_errors:
+        source_notes.append(f"行情局部异常：{'; '.join((market_errors + global_errors)[:3])}")
 
-    print("[4/5] 生成盘后消息驱动与技术形态综合日报...")
+    print("[4/5] 生成国内外大宗商品盘后复盘日报...")
     report = summarize_commodity_close(
         generated_at=now_utc,
         market_date=market_date,
@@ -172,6 +201,8 @@ def main(argv: list[str] | None = None) -> int:
         flashes_by_symbol=flashes_by_symbol,
         sector_order=config.get("sector_order", []),
         source_notes=source_notes,
+        global_varieties=global_varieties,
+        cross_ratios=cross_ratios,
         use_llm=use_llm,
         model_override=args.model,
     )

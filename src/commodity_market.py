@@ -6,10 +6,14 @@ import json
 import math
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
+
+from .models import BJT
 
 SINA_HEADERS = {
     "User-Agent": (
@@ -93,6 +97,11 @@ class VarietyTechnicals:
     tech_grade: str  # 强势多头 / 偏多 / 中性震荡 / 偏空 / 强势空头
     support: float
     resistance: float
+    adx14: float = 0.0
+    bb_width_pct60: float = 50.0
+    regime_tag: str = "常规波动"
+    market: str = "domestic"  # "domestic" | "global"
+    domestic_map: str = ""
     matched_news: list[dict[str, Any]] = field(default_factory=list)
 
     def to_prompt_dict(self) -> dict[str, Any]:
@@ -100,6 +109,8 @@ class VarietyTechnicals:
             "symbol": self.symbol,
             "name": self.name,
             "sector": self.sector,
+            "market": self.market,
+            "domestic_map": self.domestic_map,
             "trade_date": self.trade_date,
             "close": self.close,
             "chg_1d_pct": round(self.chg_1d_pct, 2),
@@ -110,6 +121,9 @@ class VarietyTechnicals:
             "ma_alignment": self.ma_alignment,
             "dist_ma20_pct": round(self.dist_ma20_pct, 2),
             "rsi14": round(self.rsi14, 1),
+            "adx14": round(self.adx14, 1),
+            "bb_width_pct60": round(self.bb_width_pct60, 1),
+            "regime_tag": self.regime_tag,
             "macd_signal": self.macd_signal,
             "pos_20d_pct": round(self.pos_20d_pct, 1),
             "pos_60d_pct": round(self.pos_60d_pct, 1),
@@ -119,6 +133,28 @@ class VarietyTechnicals:
             "tech_grade": self.tech_grade,
             "support": self.support,
             "resistance": self.resistance,
+        }
+
+
+@dataclass
+class CrossVarietyRatio:
+    """Institutional cross-commodity ratio or spread with 60-day percentile."""
+
+    name: str
+    formula_label: str
+    value: float
+    chg_5d_pct: float
+    pct_60d: float
+    interpretation: str
+
+    def to_prompt_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "formula": self.formula_label,
+            "value": round(self.value, 3),
+            "chg_5d_pct": round(self.chg_5d_pct, 2),
+            "pct_60d": round(self.pct_60d, 1),
+            "interpretation": self.interpretation,
         }
 
 
@@ -303,6 +339,69 @@ def compute_atr14_pct(bars: list[OHLCVBar], period: int = 14) -> float:
     return (atr / bars[-1].close) * 100.0
 
 
+def compute_adx14(bars: list[OHLCVBar], period: int = 14) -> float:
+    """Compute Wilder's ADX(14) to distinguish trending vs range-bound regimes."""
+    if len(bars) < period * 2 + 1:
+        return 0.0
+    trs: list[float] = []
+    plus_dms: list[float] = []
+    minus_dms: list[float] = []
+    for i in range(1, len(bars)):
+        curr, prev = bars[i], bars[i - 1]
+        tr = max(curr.high - curr.low, abs(curr.high - prev.close), abs(curr.low - prev.close))
+        up_move = curr.high - prev.high
+        down_move = prev.low - curr.low
+        pdm = up_move if (up_move > down_move and up_move > 0) else 0.0
+        mdm = down_move if (down_move > up_move and down_move > 0) else 0.0
+        trs.append(tr)
+        plus_dms.append(pdm)
+        minus_dms.append(mdm)
+
+    atr = sum(trs[:period])
+    sm_pdm = sum(plus_dms[:period])
+    sm_mdm = sum(minus_dms[:period])
+    dx_list: list[float] = []
+
+    for i in range(period, len(trs)):
+        atr = atr - (atr / period) + trs[i]
+        sm_pdm = sm_pdm - (sm_pdm / period) + plus_dms[i]
+        sm_mdm = sm_mdm - (sm_mdm / period) + minus_dms[i]
+        if atr <= 0:
+            continue
+        pdi = 100.0 * sm_pdm / atr
+        mdi = 100.0 * sm_mdm / atr
+        denom = pdi + mdi
+        dx_list.append(100.0 * abs(pdi - mdi) / denom if denom > 0 else 0.0)
+
+    if len(dx_list) < period:
+        return sum(dx_list) / len(dx_list) if dx_list else 0.0
+    adx = sum(dx_list[:period]) / period
+    for dx in dx_list[period:]:
+        adx = (adx * (period - 1) + dx) / period
+    return adx
+
+
+def compute_bb_width_pct60(closes: list[float], period: int = 20, lookback: int = 60) -> float:
+    """Compute 60-day percentile rank of 20-day Bollinger Band width (low = volatility squeeze)."""
+    if len(closes) < period + 5:
+        return 50.0
+    widths: list[float] = []
+    start_idx = max(period, len(closes) - lookback)
+    for end in range(start_idx, len(closes) + 1):
+        win = closes[end - period : end]
+        mean = sum(win) / period
+        if mean <= 0:
+            continue
+        var = sum((x - mean) ** 2 for x in win) / period
+        std = math.sqrt(var)
+        widths.append((4.0 * std) / mean)
+    if len(widths) < 2:
+        return 50.0
+    latest_w = widths[-1]
+    less_or_eq = sum(1 for w in widths if w <= latest_w)
+    return (less_or_eq / len(widths)) * 100.0
+
+
 def compute_technicals(
     meta: dict[str, Any],
     bars: list[OHLCVBar],
@@ -357,6 +456,17 @@ def compute_technicals(
     rsi14 = compute_rsi14(closes)
     dif, dea, hist, macd_signal = compute_macd(closes)
     atr_pct = compute_atr14_pct(recent)
+    adx14 = compute_adx14(recent)
+    bb_width_pct60 = compute_bb_width_pct60(closes)
+
+    if bb_width_pct60 <= 18.0:
+        regime_tag = "低波蓄势"
+    elif adx14 >= 28.0:
+        regime_tag = "强趋势"
+    elif adx14 >= 20.0:
+        regime_tag = "趋势延续"
+    else:
+        regime_tag = "震荡整理"
 
     win20 = recent[-20:]
     win60 = recent[-60:] if len(recent) >= 60 else recent
@@ -483,6 +593,11 @@ def compute_technicals(
         tech_grade=tech_grade,
         support=support,
         resistance=resistance,
+        adx14=round(adx14, 1),
+        bb_width_pct60=round(bb_width_pct60, 1),
+        regime_tag=regime_tag,
+        market=meta.get("market", "domestic"),
+        domestic_map=meta.get("domestic_map", ""),
     )
 
 
@@ -508,7 +623,7 @@ def _fetch_sina_hq_batch(symbols: list[str], timeout: int = 12) -> dict[str, Liv
 
 def fetch_domestic_technicals(
     config: dict[str, Any],
-) -> tuple[list[VarietyTechnicals], list[str]]:
+) -> tuple[list[VarietyTechnicals], dict[str, list[OHLCVBar]], list[str]]:
     """Fetch K-lines + live quotes for all configured domestic commodities in parallel."""
     varieties = config.get("varieties", [])
     timeout = int(config.get("request_timeout_seconds", 15))
@@ -539,13 +654,126 @@ def fetch_domestic_technicals(
     results: list[VarietyTechnicals] = []
     for v in varieties:
         bars = klines.get(v["symbol"], [])
-        tech = compute_technicals(v, bars)
+        tech = compute_technicals({**v, "market": "domestic"}, bars)
         if tech is not None:
             results.append(tech)
         else:
             errors.append(f"{v['name']}({v['symbol']}) 有效K线不足，跳过计算")
 
+    return results, klines, errors
+
+
+def _fetch_single_yahoo_kline(symbol: str, timeout: int = 15) -> list[OHLCVBar]:
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range=6mo&interval=1d"
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(url, headers=YAHOO_HEADERS)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            res = data["chart"]["result"][0]
+            ts_list = res.get("timestamp") or []
+            q = res["indicators"]["quote"][0]
+            opens = q.get("open") or []
+            highs = q.get("high") or []
+            lows = q.get("low") or []
+            closes = q.get("close") or []
+            vols = q.get("volume") or []
+            bars: list[OHLCVBar] = []
+            for ts, o, h, l, c, v in zip(ts_list, opens, highs, lows, closes, vols):
+                if c is None or float(c) <= 0:
+                    continue
+                cf = float(c)
+                dt_str = datetime.fromtimestamp(ts, tz=timezone.utc).astimezone(BJT).strftime("%Y-%m-%d")
+                bars.append(
+                    OHLCVBar(
+                        date=dt_str,
+                        open=float(o) if (o is not None and float(o) > 0) else cf,
+                        high=float(h) if (h is not None and float(h) > 0) else cf,
+                        low=float(l) if (l is not None and float(l) > 0) else cf,
+                        close=cf,
+                        volume=float(v) if (v is not None and float(v) >= 0) else 0.0,
+                    )
+                )
+            return bars
+        except Exception as exc:
+            last_exc = exc
+            if attempt == 0:
+                continue
+    assert last_exc is not None
+    raise last_exc
+
+
+def fetch_global_commodity_technicals(
+    config: dict[str, Any],
+) -> tuple[list[VarietyTechnicals], list[str]]:
+    """Fetch 6-month OHLCV for configured overseas benchmark commodities and compute technical scores."""
+    global_vars = config.get("global_varieties") or []
+    if not global_vars:
+        return [], []
+    timeout = int(config.get("request_timeout_seconds", 15))
+    klines: dict[str, list[OHLCVBar]] = {}
+    errors: list[str] = []
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futs = {
+            pool.submit(_fetch_single_yahoo_kline, v["symbol"], timeout): v
+            for v in global_vars
+        }
+        for fut in as_completed(futs):
+            v = futs[fut]
+            try:
+                klines[v["symbol"]] = fut.result()
+            except Exception as exc:
+                errors.append(f"外盘 {v['name']}({v['symbol']}) K线抓取失败: {exc}")
+
+    results: list[VarietyTechnicals] = []
+    for v in global_vars:
+        bars = klines.get(v["symbol"], [])
+        tech = compute_technicals({**v, "market": "global"}, bars)
+        if tech is not None:
+            results.append(tech)
     return results, errors
+
+
+def compute_cross_variety_ratios(
+    klines: dict[str, list[OHLCVBar]],
+) -> list[CrossVarietyRatio]:
+    """Compute core institutional cross-commodity ratios/spreads and their 60-day percentiles."""
+    specs = [
+        ("金银比", "AU0 / (AG0/1000)", "AU0", "AG0", lambda a, b: a / (b / 1000.0), "高于高位偏避险/金强银弱，回落偏工业与白银弹性"),
+        ("铜金比", "(CU0/1000) / AU0", "CU0", "AU0", lambda a, b: (a / 1000.0) / b, "上行反映增长/风险偏好改善，下行反映避险或衰退定价"),
+        ("螺矿比", "RB0 / I0", "RB0", "I0", lambda a, b: a / b, "上行反映钢厂成材相对铁矿走强/利润修复，下行反映炉料偏强"),
+        ("卷螺差", "HC0 - RB0", "HC0", "RB0", lambda a, b: a - b, "扩大反映制造业板材需求相对地产建材偏强"),
+        ("油粕比", "Y0 / M0", "Y0", "M0", lambda a, b: a / b, "上行反映油脂相对蛋白粕走强（生柴/棕榈油驱动）"),
+    ]
+    ratios: list[CrossVarietyRatio] = []
+    for name, formula, sym_a, sym_b, fn, interp in specs:
+        bars_a = klines.get(sym_a) or []
+        bars_b = klines.get(sym_b) or []
+        if not bars_a or not bars_b:
+            continue
+        map_a = {b.date: b.close for b in bars_a[-100:] if b.close > 0}
+        map_b = {b.date: b.close for b in bars_b[-100:] if b.close > 0}
+        common_dates = sorted(set(map_a.keys()) & set(map_b.keys()))[-60:]
+        if len(common_dates) < 10:
+            continue
+        series = [fn(map_a[d], map_b[d]) for d in common_dates]
+        latest = series[-1]
+        prev5 = series[-6] if len(series) >= 6 else series[0]
+        chg_5d = ((latest - prev5) / abs(prev5) * 100.0) if prev5 != 0 else 0.0
+        pct_60 = (sum(1 for x in series if x <= latest) / len(series)) * 100.0
+        ratios.append(
+            CrossVarietyRatio(
+                name=name,
+                formula_label=formula,
+                value=round(latest, 2),
+                chg_5d_pct=chg_5d,
+                pct_60d=pct_60,
+                interpretation=interp,
+            )
+        )
+    return ratios
 
 
 def fetch_macro_anchors(config: dict[str, Any]) -> list[MacroAnchorQuote]:

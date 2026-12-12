@@ -18,7 +18,7 @@ from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Any
 
-from .models import BJT, AIAssetQuote, NewsItem, SourceStatus
+from .models import BJT, AIAssetQuote, GlobalCommodityQuote, NewsItem, SourceStatus
 
 DEFAULT_HEADERS = {
     "User-Agent": (
@@ -52,13 +52,30 @@ def make_item_id(category: str, url: str, title: str, published_at: datetime) ->
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
 
 
+TZ_ABBREV_OFFSETS = {
+    "EST": "-0500",
+    "EDT": "-0400",
+    "CST": "-0600",
+    "CDT": "-0500",
+    "MST": "-0700",
+    "MDT": "-0600",
+    "PST": "-0800",
+    "PDT": "-0700",
+}
+
+
 def parse_datetime_utc(raw: str | None) -> datetime | None:
     """Parse RFC-2822 or ISO-8601 timestamp into timezone-aware UTC datetime."""
     if not raw:
         return None
-    text = raw.strip()
+    text = WHITESPACE_RE.sub(" ", raw.strip())
     if not text:
         return None
+    # Normalize US timezone abbreviations (e.g. EIA RSS "Wed, 9 Dec 2026 09:00:00 EST")
+    for abbr, offset in TZ_ABBREV_OFFSETS.items():
+        if text.endswith(f" {abbr}"):
+            text = text[: -(len(abbr) + 1)] + f" {offset}"
+            break
     # Try ISO-8601 first
     try:
         iso = text[:-1] + "+00:00" if text.endswith("Z") else text
@@ -117,6 +134,13 @@ def parse_rss_items(
 ) -> list[NewsItem]:
     """Parse RSS 2.0 / Atom XML feed into normalized NewsItem records."""
     cleaned_xml = xml_text.lstrip("\ufeff").strip()
+    cleaned_xml = re.sub(
+        r'(<\?xml[^>]+encoding=["\'])[^"\']+(["\'])',
+        r"\1UTF-8\2",
+        cleaned_xml,
+        count=1,
+        flags=re.I,
+    )
     root = ET.fromstring(cleaned_xml)
 
     # Collect <item> (RSS) or <entry> (Atom)
@@ -644,3 +668,169 @@ def fetch_ai_assets_and_catalysts(
             statuses.append(SourceStatus("ai_assets", name, url, False, 0, str(exc)))
 
     return ordered_quotes, catalysts[:8], statuses
+
+
+def _fetch_single_global_commodity(
+    ticker_cfg: dict[str, str], timeout: int = 15
+) -> GlobalCommodityQuote | None:
+    sym = ticker_cfg["symbol"]
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?range=3mo&interval=1d"
+    raw = http_get_text(url, timeout=timeout, retries=2)
+    payload = json.loads(raw)
+    result = payload["chart"]["result"][0]
+    timestamps = result.get("timestamp") or []
+    quote = result["indicators"]["quote"][0]
+    closes_raw = quote.get("close") or []
+    highs_raw = quote.get("high") or []
+    lows_raw = quote.get("low") or []
+
+    bars: list[tuple[int, float, float, float]] = []
+    for ts, h, l, c in zip(timestamps, highs_raw, lows_raw, closes_raw):
+        if c is None or float(c) <= 0:
+            continue
+        cf = float(c)
+        hf = float(h) if (h is not None and float(h) > 0) else cf
+        lf = float(l) if (l is not None and float(l) > 0) else cf
+        bars.append((ts, hf, lf, cf))
+
+    if len(bars) < 2:
+        return None
+
+    closes = [b[3] for b in bars]
+    last_ts, _, _, last_c = bars[-1]
+    prev_c = closes[-2]
+    c5 = closes[-6] if len(closes) >= 6 else closes[0]
+    c20 = closes[-21] if len(closes) >= 21 else closes[0]
+
+    chg_1d = (last_c - prev_c) / prev_c * 100.0
+    chg_5d = (last_c - c5) / c5 * 100.0
+    chg_20d = (last_c - c20) / c20 * 100.0
+
+    win20 = bars[-20:]
+    ma20 = sum(b[3] for b in win20) / len(win20)
+    dist_ma20 = (last_c - ma20) / ma20 * 100.0 if ma20 > 0 else 0.0
+    high_20 = max(b[1] for b in win20)
+    low_20 = min(b[2] for b in win20)
+    pos_20 = (last_c - low_20) / (high_20 - low_20) * 100.0 if high_20 > low_20 else 50.0
+
+    # Exception-only lightweight technical trigger for pre-market scan
+    alerts: list[str] = []
+    if len(bars) >= 21:
+        prev_high_20 = max(b[1] for b in bars[-21:-1])
+        prev_low_20 = min(b[2] for b in bars[-21:-1])
+        prev_ma20 = sum(b[3] for b in bars[-21:-1]) / 20.0
+        if last_c >= prev_high_20:
+            alerts.append("突破20日新高")
+        elif last_c <= prev_low_20:
+            alerts.append("跌破20日新低")
+        elif prev_c <= prev_ma20 and last_c > ma20:
+            alerts.append("上穿MA20")
+        elif prev_c >= prev_ma20 and last_c < ma20:
+            alerts.append("跌破MA20")
+
+    if chg_1d >= 2.5:
+        alerts.append("显著大涨")
+    elif chg_1d <= -2.5:
+        alerts.append("显著大跌")
+
+    tech_alert = "·".join(alerts) if alerts else ("MA20上方运行" if last_c >= ma20 else "MA20下方运行")
+    trade_date = (
+        datetime.fromtimestamp(last_ts, tz=timezone.utc)
+        .astimezone(BJT)
+        .strftime("%Y-%m-%d")
+    )
+    return GlobalCommodityQuote(
+        symbol=sym,
+        name=ticker_cfg["name"],
+        group=ticker_cfg["group"],
+        domestic_map=ticker_cfg.get("domestic_map", ""),
+        trade_date=trade_date,
+        close=round(last_c, 2),
+        chg_1d_pct=chg_1d,
+        chg_5d_pct=chg_5d,
+        chg_20d_pct=chg_20d,
+        dist_ma20_pct=dist_ma20,
+        pos_20d_pct=pos_20,
+        tech_alert=tech_alert,
+    )
+
+
+def fetch_global_commodities_and_catalysts(
+    config: dict[str, Any],
+    *,
+    window_start: datetime,
+    window_end: datetime,
+) -> tuple[list[GlobalCommodityQuote], list[NewsItem], list[SourceStatus]]:
+    """Fetch overnight global benchmark commodity quotes + official/wire catalysts."""
+    gc_cfg = config.get("global_commodities") or {}
+    if not gc_cfg.get("enabled", False):
+        return [], [], []
+
+    timeout = int(config.get("request_timeout_seconds", 20))
+    tickers = gc_cfg.get("tickers") or []
+    quotes_by_sym: dict[str, GlobalCommodityQuote] = {}
+    statuses: list[SourceStatus] = []
+
+    if tickers:
+        ok_cnt = 0
+        errs: list[str] = []
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = {
+                pool.submit(_fetch_single_global_commodity, t, timeout): t
+                for t in tickers
+            }
+            for fut in as_completed(futs):
+                t = futs[fut]
+                try:
+                    q = fut.result()
+                    if q is not None:
+                        quotes_by_sym[t["symbol"]] = q
+                        ok_cnt += 1
+                    else:
+                        errs.append(f"{t['symbol']}: 空数据")
+                except Exception as exc:
+                    errs.append(f"{t['symbol']}: {type(exc).__name__}")
+
+        statuses.append(
+            SourceStatus(
+                category="global_commodities",
+                source_name="Yahoo Finance (海外重点大宗商品行情)",
+                url="https://query1.finance.yahoo.com",
+                ok=ok_cnt > 0,
+                fetched_count=ok_cnt,
+                error="; ".join(errs[:3]),
+            )
+        )
+
+    ordered_quotes = [
+        quotes_by_sym[t["symbol"]] for t in tickers if t["symbol"] in quotes_by_sym
+    ]
+
+    catalysts: list[NewsItem] = []
+    lookback_hours = max(1, int(round((window_end - window_start).total_seconds() / 3600)))
+    for feed in gc_cfg.get("catalyst_rss") or []:
+        if not feed.get("enabled"):
+            continue
+        name = feed["name"]
+        url = adjust_gnews_window_url(feed["url"], lookback_hours)
+        is_off = bool(feed.get("is_official", False))
+        try:
+            xml_text = http_get_text(url, timeout=timeout)
+            items = parse_rss_items(
+                xml_text,
+                category="global_commodity_catalyst",
+                source_name=name,
+                is_official=is_off,
+            )
+            recent = [
+                it for it in items if window_start <= it.published_at <= window_end
+            ]
+            recent.sort(key=lambda x: -x.published_at.timestamp())
+            catalysts.extend(recent[:6])
+            statuses.append(SourceStatus("global_commodities", name, url, True, len(recent)))
+        except Exception as exc:
+            statuses.append(SourceStatus("global_commodities", name, url, False, 0, str(exc)))
+
+    # Prioritize official EIA/Mining wires first, then newest
+    catalysts.sort(key=lambda x: (not x.is_official, -x.published_at.timestamp()))
+    return ordered_quotes, catalysts[:14], statuses

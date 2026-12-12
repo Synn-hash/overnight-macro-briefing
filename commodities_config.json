@@ -21,10 +21,69 @@
   ],
   "macro_anchors": [
     {"symbol": "DX-Y.NYB", "name": "美元指数 DXY"},
+    {"symbol": "^TNX", "name": "美债10Y(%)"},
     {"symbol": "GC=F", "name": "COMEX 黄金"},
     {"symbol": "CL=F", "name": "WTI 原油"},
     {"symbol": "HG=F", "name": "COMEX 铜"}
   ],
+  "global_varieties": [
+    {"symbol": "CL=F", "name": "WTI 原油", "exchange": "NYMEX", "sector": "海外基准·能源", "domestic_map": "SC0", "keywords": ["WTI", "原油", "EIA", "OPEC", "油价"]},
+    {"symbol": "BZ=F", "name": "Brent 原油", "exchange": "ICE", "sector": "海外基准·能源", "domestic_map": "SC0", "keywords": ["布伦特", "Brent", "原油", "OPEC"]},
+    {"symbol": "NG=F", "name": "美国天然气", "exchange": "NYMEX", "sector": "海外基准·能源", "domestic_map": "—", "keywords": ["天然气", "LNG", "natural gas", "EIA"]},
+    {"symbol": "GC=F", "name": "COMEX 黄金", "exchange": "COMEX", "sector": "海外基准·金属", "domestic_map": "AU0", "keywords": ["黄金", "gold", "COMEX黄金", "SPDR"]},
+    {"symbol": "SI=F", "name": "COMEX 白银", "exchange": "COMEX", "sector": "海外基准·金属", "domestic_map": "AG0", "keywords": ["白银", "silver", "COMEX白银"]},
+    {"symbol": "HG=F", "name": "COMEX 铜", "exchange": "COMEX", "sector": "海外基准·金属", "domestic_map": "CU0", "keywords": ["铜", "copper", "LME", "智利", "秘鲁"]},
+    {"symbol": "ZS=F", "name": "CBOT 大豆", "exchange": "CBOT", "sector": "海外基准·农产品", "domestic_map": "M0/Y0", "keywords": ["大豆", "soybean", "USDA", "WASDE", "巴西"]},
+    {"symbol": "ZC=F", "name": "CBOT 玉米", "exchange": "CBOT", "sector": "海外基准·农产品", "domestic_map": "C0", "keywords": ["玉米", "corn", "USDA"]},
+    {"symbol": "SB=F", "name": "ICE 原糖", "exchange": "ICE", "sector": "海外基准·农产品", "domestic_map": "SR0", "keywords": ["原糖", "sugar", "ISO", "UNICA", "巴西糖"]},
+    {"symbol": "CT=F", "name": "ICE 棉花", "exchange": "ICE", "sector": "海外基准·农产品", "domestic_map": "CF0", "keywords": ["棉花", "cotton", "USDA"]}
+  ],
+  "official_news_sources": {
+    "sina_futures_roll": {
+      "enabled": true,
+      "name": "新浪财经期货滚动",
+      "source_tier": "财经权威",
+      "url": "https://feed.mix.sina.com.cn/api/roll/get?pageid=155&lid=1686&num=35&page=1"
+    },
+    "rss_feeds": [
+      {
+        "enabled": true,
+        "name": "国内交易所/部委官方定向",
+        "source_tier": "官方/交易所",
+        "url": "https://news.google.com/rss/search?q=(%E4%B8%8A%E6%9C%9F%E6%89%80+OR+%E5%A4%A7%E5%95%86%E6%89%80+OR+%E9%83%91%E5%95%86%E6%89%80+OR+%E5%B9%BF%E6%9C%9F%E6%89%80+OR+%E4%B8%8A%E6%9C%9F%E8%83%BD%E6%BA%90+OR+%E5%8F%91%E6%94%B9%E5%A7%94+OR+%E5%86%9C%E4%B8%9A%E5%86%9C%E6%9D%91%E9%83%A8+OR+%E4%B8%AD%E9%92%A2%E5%8D%8F+OR+%E5%9B%BD%E5%AE%B6%E7%BB%9F%E8%AE%A1%E5%B1%80)+(%E6%9C%9F%E8%B4%A7+OR+%E5%BA%93%E5%AD%98+OR+%E4%BA%A7%E9%87%8F+OR+%E4%BF%9D%E8%AF%81%E9%87%91+OR+%E7%B2%97%E9%92%A2+OR+%E7%94%9F%E7%8C%AA+OR+%E7%85%A4%E7%82%AD+OR+%E8%83%BD%E6%BA%90)+when:1d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"
+      },
+      {
+        "enabled": true,
+        "name": "EIA Today in Energy",
+        "source_tier": "国际官方",
+        "url": "https://www.eia.gov/rss/todayinenergy.xml"
+      },
+      {
+        "enabled": true,
+        "name": "EIA Press Releases",
+        "source_tier": "国际官方",
+        "url": "https://www.eia.gov/rss/press_rss.xml"
+      },
+      {
+        "enabled": true,
+        "name": "国际大宗官方聚合 (EIA/OPEC/USDA/LME)",
+        "source_tier": "国际官方",
+        "url": "https://news.google.com/rss/search?q=(EIA+OR+OPEC+OR+USDA+OR+WASDE+OR+LME+OR+COMEX)+(oil+OR+copper+OR+gold+OR+soybeans+OR+inventory+OR+output+OR+strike)+when:1d&hl=en-US&gl=US&ceid=US:en"
+      },
+      {
+        "enabled": true,
+        "name": "Mining.com 全球矿产",
+        "source_tier": "行业权威",
+        "url": "https://www.mining.com/feed/"
+      },
+      {
+        "enabled": true,
+        "name": "OilPrice.com 全球能源",
+        "source_tier": "行业权威",
+        "url": "https://oilprice.com/rss/main"
+      }
+    ]
+  },
   "sector_order": [
     "贵金属",
     "有色金属",

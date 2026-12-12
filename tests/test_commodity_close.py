@@ -13,6 +13,9 @@ from src.commodity_formatter import (
 from src.commodity_market import (
     LiveQuote,
     OHLCVBar,
+    compute_adx14,
+    compute_bb_width_pct60,
+    compute_cross_variety_ratios,
     compute_rsi14,
     compute_technicals,
     merge_completed_day_bar,
@@ -103,6 +106,33 @@ class CommodityCloseTests(unittest.TestCase):
         self.assertGreaterEqual(tech.tech_score, 45)
         self.assertEqual(tech.tech_grade, "强势多头")
         self.assertGreater(compute_rsi14([b.close for b in bars]), 70.0)
+        self.assertGreater(compute_adx14(bars), 25.0)
+        self.assertGreaterEqual(compute_bb_width_pct60([b.close for b in bars]), 0.0)
+
+    def test_cross_variety_ratios_and_official_tier_priority(self) -> None:
+        klines = {}
+        for sym, base in (("AU0", 780.0), ("AG0", 10000.0), ("CU0", 90000.0), ("RB0", 3000.0), ("HC0", 3150.0), ("I0", 650.0), ("Y0", 8200.0), ("M0", 2900.0)):
+            klines[sym] = [
+                OHLCVBar(f"2026-11-{i+1:02d}", base, base + 5, base - 5, base + i * 0.5, 10000)
+                for i in range(20)
+            ]
+        ratios = compute_cross_variety_ratios(klines)
+        names = [r.name for r in ratios]
+        self.assertEqual(names, ["金银比", "铜金比", "螺矿比", "卷螺差", "油粕比"])
+
+        now_bjt = datetime(2026, 12, 11, 15, 30, tzinfo=BJT)
+        flashes = [
+            FlashNewsItem("1", now_bjt, "金十数据", "原油市场午后波动加大", False, source_tier="财经快讯"),
+            FlashNewsItem("2", now_bjt, "EIA Press Releases", "EIA reports weekly crude oil inventory draw", True, source_tier="国际官方"),
+        ]
+        cfg = {
+            "promo_block_keywords": [],
+            "varieties": [{"symbol": "SC0", "name": "原油", "sector": "能源与航运", "keywords": ["原油", "crude oil"]}],
+            "global_varieties": [],
+        }
+        kept, _ = filter_and_match_flashes(flashes, cfg)
+        self.assertEqual(len(kept), 2)
+        self.assertEqual(kept[0].source_tier, "国际官方")
 
     def test_jin10_format_and_keyword_matching(self) -> None:
         # Economic data card (type=1)

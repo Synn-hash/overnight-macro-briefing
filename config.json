@@ -11,6 +11,55 @@
   },
   "max_supplemental_per_category": 6,
   "request_timeout_seconds": 20,
+  "global_commodities": {
+    "enabled": true,
+    "tickers": [
+      {"symbol": "CL=F", "name": "WTI 原油", "group": "能源", "domestic_map": "SC/FU/LU/PX/PTA"},
+      {"symbol": "BZ=F", "name": "Brent 原油", "group": "能源", "domestic_map": "SC/燃油/化工"},
+      {"symbol": "NG=F", "name": "美国天然气", "group": "能源", "domestic_map": "海外能源基准"},
+      {"symbol": "GC=F", "name": "COMEX 黄金", "group": "贵金属", "domestic_map": "沪金 AU0"},
+      {"symbol": "SI=F", "name": "COMEX 白银", "group": "贵金属", "domestic_map": "沪银 AG0"},
+      {"symbol": "HG=F", "name": "COMEX 铜", "group": "工业金属", "domestic_map": "沪铜 CU0"},
+      {"symbol": "ZS=F", "name": "CBOT 大豆", "group": "农产品与软商品", "domestic_map": "豆粕 M0/豆油 Y0"},
+      {"symbol": "ZC=F", "name": "CBOT 玉米", "group": "农产品与软商品", "domestic_map": "玉米 C0"},
+      {"symbol": "SB=F", "name": "ICE 原糖", "group": "农产品与软商品", "domestic_map": "白糖 SR0"},
+      {"symbol": "CT=F", "name": "ICE 棉花", "group": "农产品与软商品", "domestic_map": "郑棉 CF0"},
+      {"symbol": "DX-Y.NYB", "name": "美元指数 DXY", "group": "宏观锚", "domestic_map": "全商品计价锚"},
+      {"symbol": "^TNX", "name": "美债10Y收益率(%)", "group": "宏观锚", "domestic_map": "贵金属/有色贴现锚"}
+    ],
+    "catalyst_rss": [
+      {
+        "enabled": true,
+        "name": "EIA Today in Energy (官方)",
+        "url": "https://www.eia.gov/rss/todayinenergy.xml",
+        "is_official": true
+      },
+      {
+        "enabled": true,
+        "name": "EIA Press Releases (官方)",
+        "url": "https://www.eia.gov/rss/press_rss.xml",
+        "is_official": true
+      },
+      {
+        "enabled": true,
+        "name": "Mining.com (全球矿产金属)",
+        "url": "https://www.mining.com/feed/",
+        "is_official": true
+      },
+      {
+        "enabled": true,
+        "name": "OilPrice.com (全球原油能源)",
+        "url": "https://oilprice.com/rss/main",
+        "is_official": false
+      },
+      {
+        "enabled": true,
+        "name": "Google News (EIA/OPEC/USDA/LME官方聚合)",
+        "url": "https://news.google.com/rss/search?q=(EIA+OR+OPEC+OR+USDA+OR+WASDE+OR+LME+OR+COMEX)+(oil+OR+copper+OR+gold+OR+soybeans+OR+inventory+OR+output+OR+strike)+when:1d&hl=en-US&gl=US&ceid=US:en",
+        "is_official": false
+      }
+    ]
+  },
   "ai_assets": {
     "enabled": true,
     "tickers": [

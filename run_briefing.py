@@ -14,6 +14,7 @@ from src.fetchers import (
     enrich_official_excerpts,
     fetch_ai_assets_and_catalysts,
     fetch_all_sources,
+    fetch_global_commodities_and_catalysts,
 )
 from src.formatter import render_html, render_markdown
 from src.models import BJT, CATEGORY_LABELS, CATEGORY_ORDER, format_bjt
@@ -123,16 +124,25 @@ def main(argv: list[str] | None = None) -> int:
     window_start = now_utc - timedelta(hours=lookback_hours)
 
     print(
-        f"[1/5] 开始采集信源与 AI 资产行情 | 覆盖窗口: {format_bjt(window_start)} ～ {format_bjt(window_end)}（近 {lookback_hours} 小时）"
+        f"[1/5] 开始采集信源、海外大宗与 AI 资产行情 | 覆盖窗口: {format_bjt(window_start)} ～ {format_bjt(window_end)}（近 {lookback_hours} 小时）"
     )
     raw_items, statuses = fetch_all_sources(config, lookback_hours=lookback_hours)
+    global_commodities, global_comm_catalysts, gc_statuses = (
+        fetch_global_commodities_and_catalysts(
+            config, window_start=window_start, window_end=window_end
+        )
+    )
     ai_quotes, ai_catalysts, ai_statuses = fetch_ai_assets_and_catalysts(
         config, window_start=window_start, window_end=window_end
     )
-    all_statuses = statuses + ai_statuses
+    all_statuses = statuses + gc_statuses + ai_statuses
     for st in all_statuses:
         flag = "OK" if st.ok else f"FAIL ({st.error})"
-        label = CATEGORY_LABELS.get(st.category, "AI 资产" if st.category == "ai_assets" else st.category)
+        extra_labels = {
+            "global_commodities": "海外大宗",
+            "ai_assets": "AI 资产",
+        }
+        label = CATEGORY_LABELS.get(st.category, extra_labels.get(st.category, st.category))
         print(f"  - [{label}] {st.source_name}: {flag} | 抓取 {st.fetched_count} 条")
 
     state_path = base_dir / "state" / "seen_items.json"
@@ -168,6 +178,8 @@ def main(argv: list[str] | None = None) -> int:
         window_start=window_start,
         window_end=window_end,
         lookback_hours=lookback_hours,
+        global_commodities=global_commodities,
+        global_commodity_catalysts=global_comm_catalysts,
         ai_quotes=ai_quotes,
         ai_catalysts=ai_catalysts,
         use_llm=use_llm,

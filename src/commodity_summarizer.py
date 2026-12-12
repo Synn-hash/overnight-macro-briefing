@@ -10,52 +10,60 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from .commodity_market import MacroAnchorQuote, VarietyTechnicals
+from .commodity_market import (
+    CrossVarietyRatio,
+    MacroAnchorQuote,
+    VarietyTechnicals,
+)
 from .jin10_news import FlashNewsItem
 from .summarizer import _strip_json_fences
 
-COMMODITY_SYSTEM_PROMPT = """你是一名资深大宗商品多资产策略研究员。请严格依据提供的「全市场 44 个国内主力期货收盘量化技术指标」与「金十数据 / 东方财富商品快讯」，撰写高信噪比中文盘后复盘日报。
+COMMODITY_SYSTEM_PROMPT = """你是一名资深大宗商品多资产策略研究员。请严格依据提供的「国内 44 个活跃主力期货 + 海外 10 大基准商品收盘量化技术指标」、「核心跨品种比价（金银比/铜金比/螺矿比/卷螺差/油粕比）」与「多源官方/权威信息流（国内交易所/部委官方、EIA/OPEC/USDA/LME、Mining/OilPrice、新浪期货、金十数据与东方财富）」，撰写高信噪比中文盘后复盘日报。
 
 强制研究与输出规范：
-1. 严格以输入数据为准：禁止编造任何价格、涨跌幅、持仓变化、库存数字或消息来源；若某品种异动但输入快讯中未出现明确催化，必须客观注明“盘面资金/技术驱动，金十快讯未见明确单品种增量消息”。
-2. 遵循商品投研第一性原理：
-   - 对每一条消息驱动，明确判定属于「供需/格局驱动」、「脉冲式外生冲击（警惕回吐）」还是「宏观/情绪联动」。
-   - 结合量仓行为（增仓上行 / 增仓下行 / 减仓反弹 / 减仓回调）与技术形态强弱分（-100至+100）验证趋势质量：识别“消息+技术共振”与“消息与盘面背离”。
-3. 客观中性陈述语气：禁止感叹号、设问、修辞与夸张形容词；少用转折词（如“但是”“然而”“不过”）。
-4. 控制精炼度：重点异动品种聚焦 8–10 个（优先覆盖当日涨跌幅靠前、技术突破/极端强弱或有金十明确消息催化的活跃品种），不逐一流水账。
-5. 输出必须是合法 JSON，不要附带任何额外说明文字。JSON Schema 如下：
+1. 严格以输入数据为准：禁止编造任何价格、涨跌幅、持仓变化、比价分位、库存数字或消息来源；若某品种异动但输入信息流中未见明确催化，必须客观注明“盘面资金/技术驱动，官方及快讯源未见明确单品种增量消息”。
+2. 多源信息优先引用高权威层级：同时出现官方/交易所/国际官方机构（EIA/OPEC/USDA/国内交易所/发改委/农业部）与普通快讯时，优先采信并标注官方权威来源。
+3. 遵循商品投研第一性原理：
+   - 对每一条消息驱动，明确判定属于「供需格局」、「外生脉冲（警惕回吐）」、「宏观联动」还是「纯技术资金」。
+   - 结合量仓行为（增仓上行/下行、减仓反弹/回调）、技术强弱分（-100至+100）、趋势强度 ADX(14)（>=28 强趋势）与布林带宽度 60 日分位（<=18% 低波蓄势临近变盘）进行综合形态研判，识别内外盘强弱分化与跨品种比价信号。
+4. 客观中性陈述语气：禁止感叹号、设问、修辞与夸张形容词；少用转折词（如“但是”“然而”“不过”）。
+5. 重点异动品种聚焦 8–10 个（国内核心异动为主，必要时点出对应海外品种联动），禁止流水账。
+6. 输出必须是合法 JSON，不要附带任何额外说明文字。JSON Schema 如下：
 {
   "executive_summary": [
-    "核心结论1（当日全市场商品强弱宽度、领涨领跌板块及核心资金流向，带量化数字）",
-    "核心结论2（当日最核心的宏观或品种消息催化及持续性判断）",
-    "核心结论3（强弱分化格局下的交易观察重点）"
+    "核心结论1（当日国内44品种+海外10基准强弱宽度、内外盘联动分化及领涨领跌板块，带量化数字）",
+    "核心结论2（当日最核心的官方/交易所/国际机构/金十消息催化与持续性判断）",
+    "核心结论3（强弱共振、跨品种比价分位与低波变盘/极端指标交易观察重点）"
   ],
   "sector_summaries": [
     {
-      "sector": "板块名（严格使用输入中的板块名）",
+      "sector": "板块名（严格使用输入中的国内7大板块名，以及 1 条 '海外核心基准' 总结内外盘联动）",
       "bias": "强势 / 偏强 / 分化震荡 / 偏弱 / 弱势",
-      "comment": "1-2句客观总结该板块收盘强弱、代表品种与主要驱动"
+      "comment": "1-2句客观总结该板块收盘强弱、代表品种、比价或内外盘特征与主要驱动"
     }
   ],
   "focus_varieties": [
     {
-      "symbol": "品种代码，如 CU0",
-      "name": "品种名，如 沪铜",
+      "symbol": "品种代码，如 CU0 或 CL=F",
+      "name": "品种名，如 沪铜 或 WTI 原油",
       "driver_type": "从 供需格局 / 外生脉冲 / 宏观联动 / 纯技术资金 中选1个",
-      "news_driver": "基于金十/快讯的消息面驱动提炼（注明时间点与事实；无明确消息直接写无明显新增单品种催化）",
-      "tech_comment": "结合输入中的均线排列、RSI、20日分位、突破信号与增减仓情况给出形态强弱研判",
+      "news_driver": "基于官方源/金十/行业权威源的消息面驱动提炼（注明来源与时间；无明确消息直接写无明显新增单品种催化）",
+      "tech_comment": "结合均线排列、ADX趋势强度、RSI、20日分位、布林带压缩/突破信号与增减仓情况给出形态强弱研判",
       "watch_point": "【推断】后续关注的关键验证位（引用输入中的 support/resistance）与证伪条件"
     }
   ],
   "signal_highlights": {
     "bullish_resonance": [
-      "品种名（代码）：简述多头技术强势与消息/增仓配合要点（最多4条）"
+      "品种名（代码）：简述多头技术强势（评分/ADX）与消息/增仓配合要点（最多4条）"
     ],
     "bearish_resonance": [
-      "品种名（代码）：简述空头技术弱势与压力/增仓下行要点（最多4条）"
+      "品种名（代码）：简述空头技术弱势（评分/ADX）与压力/增仓下行要点（最多4条）"
+    ],
+    "squeeze_breakout_watch": [
+      "品种名（代码）：简述布林带宽度处于60日低分位（低波蓄势）及方向选择观察位（最多4条）"
     ],
     "divergence_watch": [
-      "品种名（代码）：简述消息与盘面背离、超买/超卖（RSI>70或<30）或减仓反弹警惕回吐要点（最多3条）"
+      "品种名（代码）：简述消息与盘面背离、内外盘分化或超买/超卖（RSI>70或<30）警惕回吐要点（最多3条）"
     ]
   }
 }"""
@@ -76,6 +84,8 @@ class CommodityCloseReport:
     sector_summaries: list[dict[str, str]]
     focus_varieties: list[dict[str, str]]
     signal_highlights: dict[str, list[str]]
+    global_varieties: list[VarietyTechnicals] = field(default_factory=list)
+    cross_ratios: list[CrossVarietyRatio] = field(default_factory=list)
     source_notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -142,13 +152,21 @@ def build_rule_based_commodity_report(
     flashes_by_symbol: dict[str, list[FlashNewsItem]],
     sector_order: list[str],
     source_notes: list[str],
+    global_varieties: list[VarietyTechnicals] | None = None,
+    cross_ratios: list[CrossVarietyRatio] | None = None,
     warnings: list[str] | None = None,
 ) -> CommodityCloseReport:
     """Deterministic fallback report when LLM API is unavailable or disabled."""
+    global_varieties = list(global_varieties or [])
+    cross_ratios = list(cross_ratios or [])
     up_cnt = sum(1 for v in varieties if v.chg_1d_pct > 0)
     dn_cnt = sum(1 for v in varieties if v.chg_1d_pct < 0)
     strong_bull = [v for v in varieties if v.tech_score >= 45]
     strong_bear = [v for v in varieties if v.tech_score <= -45]
+    squeeze_list = sorted(
+        [v for v in (varieties + global_varieties) if v.bb_width_pct60 <= 18.0],
+        key=lambda x: x.bb_width_pct60,
+    )
     sec_stats = _compute_sector_stats(varieties, sector_order)
     sec_sorted = sorted(sec_stats, key=lambda x: -x["avg_1d_pct"])
 
@@ -157,11 +175,11 @@ def build_rule_based_commodity_report(
 
     exec_summary = [
         (
-            f"截至 {market_date} 收盘，监测 {len(varieties)} 个国内活跃主力商品中上涨 {up_cnt} 个、下跌 {dn_cnt} 个；"
-            f"技术形态强势多头 {len(strong_bull)} 个、强势空头 {len(strong_bear)} 个。"
+            f"截至 {market_date} 收盘，国内 {len(varieties)} 个活跃主力商品上涨 {up_cnt} 个、下跌 {dn_cnt} 个（强多 {len(strong_bull)} / 强空 {len(strong_bear)}）；"
+            f"海外 {len(global_varieties)} 大基准上涨 {sum(1 for g in global_varieties if g.chg_1d_pct > 0)} 个、下跌 {sum(1 for g in global_varieties if g.chg_1d_pct < 0)} 个。"
         ),
         (
-            "涨幅居前："
+            "国内涨幅居前："
             + "、".join(f"{v.name}({v.chg_1d_pct:+.2f}%)" for v in top_up)
             + "；跌幅居前："
             + "、".join(f"{v.name}({v.chg_1d_pct:+.2f}%)" for v in top_dn)
@@ -203,10 +221,10 @@ def build_rule_based_commodity_report(
     for v in focus_candidates:
         news_list = flashes_by_symbol.get(v.symbol, [])
         if news_list:
-            news_txt = f"[{news_list[0].time_str} {news_list[0].source}] {news_list[0].content[:140]}"
+            news_txt = f"[{news_list[0].time_str} {news_list[0].source_tier}/{news_list[0].source}] {news_list[0].content[:140]}"
             driver_type = "消息联动"
         else:
-            news_txt = "过去窗口金十及商品快讯未见明确单品种新增催化，偏盘面资金与技术驱动。"
+            news_txt = "过去窗口官方及商品快讯未见明确单品种新增催化，偏盘面资金与技术驱动。"
             driver_type = "纯技术资金"
         focus_varieties.append(
             {
@@ -216,19 +234,23 @@ def build_rule_based_commodity_report(
                 "news_driver": news_txt,
                 "tech_comment": (
                     f"收 {v.close}（日 {v.chg_1d_pct:+.2f}% / 5日 {v.chg_5d_pct:+.2f}%），{v.ma_alignment}，"
-                    f"RSI(14)={v.rsi14:.1f}，20日区间分位 {v.pos_20d_pct:.0f}%，{v.breakout_signal}，{v.oi_flow_tag}（持仓 {v.oi_chg_pct:+.1f}%）。"
+                    f"ADX={v.adx14:.0f}（{v.regime_tag}），RSI={v.rsi14:.1f}，20日分位 {v.pos_20d_pct:.0f}%，{v.oi_flow_tag}。"
                 ),
                 "watch_point": f"参考支撑 {v.support}，阻力 {v.resistance}。",
             }
         )
 
     bullish_res = [
-        f"{v.name}（{v.symbol}）：技术分 {v.tech_score:+d}（{v.tech_grade}），{v.ma_alignment}，{v.oi_flow_tag}"
+        f"{v.name}（{v.symbol}）：技术分 {v.tech_score:+d}（{v.tech_grade}），ADX {v.adx14:.0f}，{v.ma_alignment}，{v.oi_flow_tag}"
         for v in sorted(strong_bull, key=lambda x: -x.tech_score)[:4]
     ]
     bearish_res = [
-        f"{v.name}（{v.symbol}）：技术分 {v.tech_score:+d}（{v.tech_grade}），{v.ma_alignment}，{v.oi_flow_tag}"
+        f"{v.name}（{v.symbol}）：技术分 {v.tech_score:+d}（{v.tech_grade}），ADX {v.adx14:.0f}，{v.ma_alignment}，{v.oi_flow_tag}"
         for v in sorted(strong_bear, key=lambda x: x.tech_score)[:4]
+    ]
+    squeeze_watch = [
+        f"{v.name}（{v.symbol}）：布林带宽度60日分位 {v.bb_width_pct60:.0f}%（低波蓄势），参考区间 {v.support}～{v.resistance}"
+        for v in squeeze_list[:4]
     ]
     div_watch = [
         f"{v.name}（{v.symbol}）：RSI(14)={v.rsi14:.1f}，{v.oi_flow_tag}，注意短线波动回归"
@@ -252,8 +274,11 @@ def build_rule_based_commodity_report(
         signal_highlights={
             "bullish_resonance": bullish_res or ["当日无评分 >= 45 的强势多头品种。"],
             "bearish_resonance": bearish_res or ["当日无评分 <= -45 的强势空头品种。"],
+            "squeeze_breakout_watch": squeeze_watch or ["当日无布林带宽度 <= 18% 分位的极度低波蓄势品种。"],
             "divergence_watch": div_watch or ["当日无极端超买/超卖（RSI>72 或 <28）品种。"],
         },
+        global_varieties=global_varieties,
+        cross_ratios=cross_ratios,
         source_notes=source_notes,
         warnings=list(warnings or []),
     )
@@ -270,11 +295,15 @@ def summarize_commodity_close(
     flashes_by_symbol: dict[str, list[FlashNewsItem]],
     sector_order: list[str],
     source_notes: list[str],
+    global_varieties: list[VarietyTechnicals] | None = None,
+    cross_ratios: list[CrossVarietyRatio] | None = None,
     use_llm: bool = True,
     model_override: str | None = None,
 ) -> CommodityCloseReport:
-    """Summarize full-market technicals + Jin10 news in a single cost-efficient LLM call."""
+    """Summarize full-market domestic+global technicals & multi-source official/flash news in 1 LLM call."""
     warnings: list[str] = []
+    global_varieties = list(global_varieties or [])
+    cross_ratios = list(cross_ratios or [])
     api_key = os.environ.get("LLM_API_KEY", "").strip()
     base_url = os.environ.get(
         "LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -298,39 +327,66 @@ def summarize_commodity_close(
             flashes_by_symbol=flashes_by_symbol,
             sector_order=sector_order,
             source_notes=source_notes,
+            global_varieties=global_varieties,
+            cross_ratios=cross_ratios,
             warnings=warnings,
         )
 
     sector_stats = _compute_sector_stats(varieties, sector_order)
-    focus_candidates = _select_focus_candidates(varieties, flashes_by_symbol, limit=14)
-    focus_symbols = {v.symbol for v in focus_candidates}
+    focus_candidates = _select_focus_candidates(varieties, flashes_by_symbol, limit=12)
+    focus_symbols = {v.symbol for v in focus_candidates} | {g.symbol for g in global_varieties}
 
-    # Build compact single-shot payload (~3k-5k tokens) to conserve API credits
+    # Build compact single-shot payload prioritizing official/exchange sources + matched flashes
     top_flashes: list[dict[str, Any]] = []
     seen_flash_ids: set[str] = set()
-    # First include flashes matched to focus varieties
+    # 1) All official/exchange/international official items first (up to 18)
+    for fl in flashes:
+        if len(top_flashes) >= 18:
+            break
+        if fl.source_tier in ("官方/交易所", "国际官方", "行业权威"):
+            seen_flash_ids.add(fl.news_id)
+            top_flashes.append(fl.to_prompt_dict())
+    # 2) Flashes matched to focus varieties
     for sym in focus_symbols:
         for fl in flashes_by_symbol.get(sym, [])[:2]:
-            if fl.news_id not in seen_flash_ids:
+            if fl.news_id not in seen_flash_ids and len(top_flashes) < 42:
                 seen_flash_ids.add(fl.news_id)
                 top_flashes.append(fl.to_prompt_dict())
-    # Then pad with remaining top Jin10 commodity/macro flashes up to 45 total
+    # 3) Pad with remaining top flashes up to 50 total
     for fl in flashes:
-        if len(top_flashes) >= 45:
+        if len(top_flashes) >= 50:
             break
         if fl.news_id not in seen_flash_ids:
             seen_flash_ids.add(fl.news_id)
             top_flashes.append(fl.to_prompt_dict())
 
+    squeeze_candidates = [
+        {
+            "symbol": v.symbol,
+            "name": v.name,
+            "bb_width_pct60": v.bb_width_pct60,
+            "adx14": v.adx14,
+            "support": v.support,
+            "resistance": v.resistance,
+        }
+        for v in sorted(
+            [x for x in (varieties + global_varieties) if x.bb_width_pct60 <= 18.0],
+            key=lambda x: x.bb_width_pct60,
+        )[:6]
+    ]
+
     payload_data = {
         "market_date": market_date,
         "lookback_hours": lookback_hours,
         "market_breadth": {
-            "total": len(varieties),
-            "up": sum(1 for v in varieties if v.chg_1d_pct > 0),
-            "down": sum(1 for v in varieties if v.chg_1d_pct < 0),
+            "domestic_total": len(varieties),
+            "domestic_up": sum(1 for v in varieties if v.chg_1d_pct > 0),
+            "domestic_down": sum(1 for v in varieties if v.chg_1d_pct < 0),
             "strong_bull_count": sum(1 for v in varieties if v.tech_score >= 45),
             "strong_bear_count": sum(1 for v in varieties if v.tech_score <= -45),
+            "global_total": len(global_varieties),
+            "global_up": sum(1 for g in global_varieties if g.chg_1d_pct > 0),
+            "global_down": sum(1 for g in global_varieties if g.chg_1d_pct < 0),
         },
         "macro_anchors": [
             {
@@ -341,9 +397,12 @@ def summarize_commodity_close(
             }
             for a in macro_anchors
         ],
+        "cross_variety_ratios": [r.to_prompt_dict() for r in cross_ratios],
         "sector_stats": sector_stats,
+        "global_varieties_detail": [g.to_prompt_dict() for g in global_varieties],
         "focus_candidates_detail": [v.to_prompt_dict() for v in focus_candidates],
-        "all_varieties_compact": [
+        "squeeze_candidates": squeeze_candidates,
+        "all_domestic_compact": [
             {
                 "symbol": v.symbol,
                 "name": v.name,
@@ -353,13 +412,16 @@ def summarize_commodity_close(
                 "oi_chg": round(v.oi_chg_pct, 2),
                 "score": v.tech_score,
                 "grade": v.tech_grade,
+                "adx14": v.adx14,
+                "bb_pct60": v.bb_width_pct60,
+                "regime": v.regime_tag,
                 "ma": v.ma_alignment,
                 "breakout": v.breakout_signal,
                 "flow": v.oi_flow_tag,
             }
             for v in varieties
         ],
-        "jin10_and_commodity_flashes": top_flashes,
+        "multi_source_official_and_flashes": top_flashes,
     }
 
     endpoint = base_url.rstrip("/")
@@ -374,7 +436,7 @@ def summarize_commodity_close(
             {
                 "role": "user",
                 "content": (
-                    "请基于以下国内全市场活跃商品收盘量化指标与金十数据快讯生成结构化盘后复盘 JSON：\n"
+                    "请基于以下国内+海外全市场商品收盘量化指标、跨品种比价与多源官方/权威信息流生成结构化盘后复盘 JSON：\n"
                     + json.dumps(payload_data, ensure_ascii=False)
                 ),
             },
@@ -415,10 +477,12 @@ def summarize_commodity_close(
             flashes_by_symbol=flashes_by_symbol,
             sector_order=sector_order,
             source_notes=source_notes,
+            global_varieties=global_varieties,
+            cross_ratios=cross_ratios,
             warnings=warnings,
         )
 
-    valid_symbols = {v.symbol for v in varieties}
+    valid_symbols = {v.symbol for v in varieties} | {g.symbol for g in global_varieties}
     exec_summary = [
         str(x).strip() for x in parsed.get("executive_summary", []) if str(x).strip()
     ]
@@ -452,6 +516,9 @@ def summarize_commodity_close(
         "bearish_resonance": [
             str(x).strip() for x in raw_hl.get("bearish_resonance", []) if str(x).strip()
         ],
+        "squeeze_breakout_watch": [
+            str(x).strip() for x in raw_hl.get("squeeze_breakout_watch", []) if str(x).strip()
+        ],
         "divergence_watch": [
             str(x).strip() for x in raw_hl.get("divergence_watch", []) if str(x).strip()
         ],
@@ -468,10 +535,12 @@ def summarize_commodity_close(
         flashes=flashes,
         sector_order=sector_order,
         executive_summary=exec_summary
-        or [f"截至 {market_date} 收盘，已完成 {len(varieties)} 个国内活跃商品技术形态与金十消息复盘。"],
+        or [f"截至 {market_date} 收盘，已完成国内 {len(varieties)} + 海外 {len(global_varieties)} 品种技术形态与多源官方复盘。"],
         sector_summaries=sector_summaries,
         focus_varieties=focus_varieties,
         signal_highlights=signal_highlights,
+        global_varieties=global_varieties,
+        cross_ratios=cross_ratios,
         source_notes=source_notes,
         warnings=warnings,
     )

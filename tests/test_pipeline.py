@@ -13,7 +13,7 @@ from src.fetchers import (
     parse_treasury_html,
 )
 from src.formatter import build_subject, render_html, render_markdown
-from src.models import AIAssetQuote, NewsItem, SourceStatus
+from src.models import AIAssetQuote, GlobalCommodityQuote, NewsItem, SourceStatus
 from src.notifiers import split_text_by_utf8_bytes
 from src.processor import filter_and_organize
 from src.summarizer import build_rule_based_report
@@ -216,6 +216,26 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("when:2d", adjust_gnews_window_url(gnews_url, 48))
         self.assertIn("when:1d", adjust_gnews_window_url(gnews_url, 24))
 
+    def test_eia_iso8859_and_est_date_parsing(self) -> None:
+        eia_xml = """<?xml version="1.0" encoding="ISO-8859-1" ?>
+        <rss version="2.0"><channel>
+          <item>
+            <title>Weekly crude oil inventory declines sharply</title>
+            <link>https://www.eia.gov/todayinenergy/detail.php?id=99999</link>
+            <description>Refinery runs increased across the Gulf Coast.</description>
+            <pubDate>Wed, 9 Dec 2026  09:00:00 EST</pubDate>
+          </item>
+        </channel></rss>
+        """
+        items = parse_rss_items(
+            eia_xml,
+            category="global_commodity_catalyst",
+            source_name="EIA Today in Energy",
+            is_official=True,
+        )
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].published_at.hour, 14)  # 09:00 EST = 14:00 UTC
+
     def test_include_keywords_filters_middle_east_rss(self) -> None:
         rss = """<?xml version="1.0" encoding="UTF-8"?>
         <rss version="2.0"><channel>
@@ -275,6 +295,20 @@ class PipelineTests(unittest.TestCase):
             chg_5d_pct=4.12,
             chg_20d_pct=-2.30,
         )
+        gc_quote = GlobalCommodityQuote(
+            symbol="CL=F",
+            name="WTI 原油",
+            group="能源",
+            domestic_map="SC/FU/LU/PX/PTA",
+            trade_date="2026-12-11",
+            close=77.20,
+            chg_1d_pct=-5.75,
+            chg_5d_pct=-7.16,
+            chg_20d_pct=-10.20,
+            dist_ma20_pct=-6.10,
+            pos_20d_pct=4.5,
+            tech_alert="跌破20日新低·显著大跌",
+        )
         report = build_rule_based_report(
             grouped_items={"trump": [], "fed": [], "treasury": [item], "middle_east": [me_item]},
             source_statuses=[
@@ -284,6 +318,7 @@ class PipelineTests(unittest.TestCase):
             window_start=now - timedelta(hours=24),
             window_end=now,
             lookback_hours=24,
+            global_commodities=[gc_quote],
             ai_quotes=[ai_quote],
         )
         subject = build_subject(report)
@@ -291,7 +326,8 @@ class PipelineTests(unittest.TestCase):
         html_doc = render_html(report)
         self.assertIn("财政部1", subject)
         self.assertIn("中东1", subject)
-        self.assertIn("AI资产", subject)
+        self.assertIn("WTI", md)
+        self.assertIn("09:00 国内早盘开盘映射提示", html_doc)
         self.assertIn("Treasury Releases Annual Report", md)
         self.assertIn("NVDA", md)
         self.assertIn("中东地缘局势", html_doc)
