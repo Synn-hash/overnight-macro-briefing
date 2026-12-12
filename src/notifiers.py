@@ -182,7 +182,7 @@ def send_email_message(
     subject: str,
     plain_body: str,
     html_body: str,
-    sender_display_name: str = "隔夜宏观信息流",
+    sender_display_name: str = "光大资配石忆宁",
 ) -> NotifyResult:
     """Send a generic multipart plain+HTML email using configured SMTP env vars."""
     host = os.environ.get("SMTP_HOST", "").strip()
@@ -200,11 +200,12 @@ def send_email_message(
 
     port = int(os.environ.get("SMTP_PORT", "465").strip() or "465")
     sender = os.environ.get("EMAIL_FROM", "").strip() or user
+    display_name = os.environ.get("EMAIL_SENDER_NAME", "").strip() or sender_display_name
     recipients = [addr.strip() for addr in recipients_raw.split(",") if addr.strip()]
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = Header(subject, "utf-8")
-    msg["From"] = formataddr((str(Header(sender_display_name, "utf-8")), sender))
+    msg["From"] = formataddr((str(Header(display_name, "utf-8")), sender))
     msg["To"] = ", ".join(recipients)
 
     msg.attach(MIMEText(plain_body, "plain", "utf-8"))
@@ -238,7 +239,7 @@ def send_smtp_email(report: BriefingReport) -> NotifyResult:
         subject=build_subject(report),
         plain_body=render_markdown(report, compact=False),
         html_body=render_html(report),
-        sender_display_name="隔夜宏观信息流",
+        sender_display_name="光大资配石忆宁",
     )
 
 

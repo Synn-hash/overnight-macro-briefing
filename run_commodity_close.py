@@ -203,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
         subject=build_commodity_subject(report),
         plain_body=md_text,
         html_body=html_text,
-        sender_display_name="大宗商品盘后复盘",
+        sender_display_name="光大资配石忆宁",
     )
     status_txt = "跳过" if not res.enabled else ("成功" if res.ok else "失败")
     print(f"  - [{res.channel}] {status_txt}: {res.detail}")
