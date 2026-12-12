@@ -9,7 +9,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from src.env_loader import get_bool_env, get_int_env, load_dotenv
-from src.fetchers import enrich_official_excerpts, fetch_all_sources
+from src.fetchers import (
+    enrich_official_excerpts,
+    fetch_ai_assets_and_catalysts,
+    fetch_all_sources,
+)
 from src.formatter import render_html, render_markdown
 from src.models import BJT, CATEGORY_LABELS, CATEGORY_ORDER, format_bjt
 from src.notifiers import dispatch_all
@@ -85,12 +89,17 @@ def main(argv: list[str] | None = None) -> int:
     window_start = now_utc - timedelta(hours=lookback_hours)
 
     print(
-        f"[1/5] 开始采集信源 | 覆盖窗口: {format_bjt(window_start)} ～ {format_bjt(window_end)}（近 {lookback_hours} 小时）"
+        f"[1/5] 开始采集信源与 AI 资产行情 | 覆盖窗口: {format_bjt(window_start)} ～ {format_bjt(window_end)}（近 {lookback_hours} 小时）"
     )
     raw_items, statuses = fetch_all_sources(config)
-    for st in statuses:
+    ai_quotes, ai_catalysts, ai_statuses = fetch_ai_assets_and_catalysts(
+        config, window_start=window_start, window_end=window_end
+    )
+    all_statuses = statuses + ai_statuses
+    for st in all_statuses:
         flag = "OK" if st.ok else f"FAIL ({st.error})"
-        print(f"  - [{CATEGORY_LABELS.get(st.category, st.category)}] {st.source_name}: {flag} | 抓取 {st.fetched_count} 条")
+        label = CATEGORY_LABELS.get(st.category, "AI 资产" if st.category == "ai_assets" else st.category)
+        print(f"  - [{label}] {st.source_name}: {flag} | 抓取 {st.fetched_count} 条")
 
     state_path = base_dir / "state" / "seen_items.json"
     seen_map = load_seen_state(state_path) if enable_state_dedup else {}
@@ -120,11 +129,13 @@ def main(argv: list[str] | None = None) -> int:
     print("[4/5] 生成结构化早报...")
     report = summarize_briefing(
         grouped_items=grouped,
-        source_statuses=statuses,
+        source_statuses=all_statuses,
         generated_at=now_utc,
         window_start=window_start,
         window_end=window_end,
         lookback_hours=lookback_hours,
+        ai_quotes=ai_quotes,
+        ai_catalysts=ai_catalysts,
         use_llm=use_llm,
     )
 

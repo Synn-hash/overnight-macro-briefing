@@ -2,7 +2,7 @@
 
 本仓库托管两套独立且共享密钥的自动化投研日报工作流（均零第三方 Python 依赖，纯 Python 3.12 标准库，运行于 GitHub Actions 免费额度内）：
 
-1. **每日 `08:00` 隔夜宏观政策早报**（`run_briefing.py` / `.github/workflows/overnight_briefing.yml`）：每天抓取过去 24 小时内的**特朗普动态**、**美联储表态**与**美国财政部表态**，采用 `gemini-4-carbon` 汇总并发送邮件。
+1. **每日 `08:00` 隔夜宏观政策、中东地缘与 AI 资产早报**（`run_briefing.py` / `.github/workflows/overnight_briefing.yml`）：每天抓取过去 24 小时内的**特朗普动态**、**美联储表态**、**美国财政部表态**、**中东地缘局势（BBC/半岛电视台/能源航运）**以及 **12 只 AI 核心资产隔夜行情与催化**，采用 `gemini-4-carbon` 汇总并发送邮件。
 2. **每周一至周五 `16:00` 国内大宗商品盘后复盘日报**（`run_commodity_close.py` / `.github/workflows/commodity_close_briefing.yml`）：每个交易日收盘后抓取国内 **44 个活跃商品主力连续 K 线**（7 大板块全覆盖），本地量化计算均线排列、RSI、MACD、20/60 日分位、突破与增减仓行为并打分，匹配**金十数据 + 东方财富商品快讯**，由 **`gemini-4-neon`** 单次打包输出消息驱动与技术强弱复盘邮件（法定节假日自动跳过）。
 
 ---

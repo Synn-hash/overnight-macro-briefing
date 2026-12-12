@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Any
 
-from .models import NewsItem, SourceStatus
+from .models import BJT, AIAssetQuote, NewsItem, SourceStatus
 
 DEFAULT_HEADERS = {
     "User-Agent": (
@@ -110,6 +112,7 @@ def parse_rss_items(
     is_trump_truth: bool = False,
     include_retruths: bool = False,
     exclude_title_keywords: list[str] | None = None,
+    include_keywords: list[str] | None = None,
 ) -> list[NewsItem]:
     """Parse RSS 2.0 / Atom XML feed into normalized NewsItem records."""
     cleaned_xml = xml_text.lstrip("\ufeff").strip()
@@ -123,6 +126,7 @@ def parse_rss_items(
         ]
 
     excluded = [kw.lower() for kw in (exclude_title_keywords or [])]
+    included = [kw.lower() for kw in (include_keywords or [])]
     items: list[NewsItem] = []
 
     for entry in raw_entries:
@@ -176,6 +180,10 @@ def parse_rss_items(
         title_lower = title.lower()
         if excluded and any(kw in title_lower for kw in excluded):
             continue
+        if included:
+            combined_lower = f"{title_lower} {summary.lower()}"
+            if not any(kw in combined_lower for kw in included):
+                continue
 
         # For Truth Social posts, truncate full-text titles cleanly while keeping full text in summary
         if is_trump_truth:
@@ -472,4 +480,155 @@ def fetch_all_sources(config: dict[str, Any]) -> tuple[list[NewsItem], list[Sour
         except Exception as exc:
             statuses.append(SourceStatus("treasury", name, url, False, 0, str(exc)))
 
+    # 4. Middle East geopolitics sources
+    me_cfg = sources_cfg.get("middle_east", {})
+    for feed in me_cfg.get("official_rss", []):
+        if not feed.get("enabled"):
+            continue
+        name, url = feed["name"], feed["url"]
+        try:
+            xml_text = http_get_text(url, timeout=timeout)
+            items = parse_rss_items(
+                xml_text,
+                category="middle_east",
+                source_name=name,
+                is_official=True,
+                exclude_title_keywords=feed.get("exclude_title_keywords"),
+                include_keywords=feed.get("include_keywords"),
+            )
+            all_items.extend(items)
+            statuses.append(SourceStatus("middle_east", name, url, True, len(items)))
+        except Exception as exc:
+            statuses.append(SourceStatus("middle_east", name, url, False, 0, str(exc)))
+
+    for sup in me_cfg.get("supplemental_rss", []):
+        if not sup.get("enabled"):
+            continue
+        name, url = sup["name"], sup["url"]
+        try:
+            xml_text = http_get_text(url, timeout=timeout)
+            items = parse_rss_items(
+                xml_text,
+                category="middle_east",
+                source_name=name,
+                is_official=False,
+            )
+            all_items.extend(items)
+            statuses.append(SourceStatus("middle_east", name, url, True, len(items)))
+        except Exception as exc:
+            statuses.append(SourceStatus("middle_east", name, url, False, 0, str(exc)))
+
     return all_items, statuses
+
+
+def _fetch_single_yahoo_quote(ticker_cfg: dict[str, str], timeout: int = 15) -> AIAssetQuote | None:
+    sym = ticker_cfg["symbol"]
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?range=2mo&interval=1d"
+    raw = http_get_text(url, timeout=timeout, retries=2)
+    payload = json.loads(raw)
+    result = payload["chart"]["result"][0]
+    timestamps = result.get("timestamp") or []
+    closes_raw = result["indicators"]["quote"][0].get("close") or []
+    paired = [
+        (ts, float(c))
+        for ts, c in zip(timestamps, closes_raw)
+        if c is not None and float(c) > 0
+    ]
+    if len(paired) < 2:
+        return None
+    last_ts, last_c = paired[-1]
+    prev_c = paired[-2][1]
+    c5 = paired[-6][1] if len(paired) >= 6 else paired[0][1]
+    c20 = paired[-21][1] if len(paired) >= 21 else paired[0][1]
+    trade_date = (
+        datetime.fromtimestamp(last_ts, tz=timezone.utc)
+        .astimezone(BJT)
+        .strftime("%Y-%m-%d")
+    )
+    return AIAssetQuote(
+        symbol=sym,
+        name=ticker_cfg["name"],
+        group=ticker_cfg["group"],
+        trade_date=trade_date,
+        close=round(last_c, 2),
+        chg_1d_pct=(last_c - prev_c) / prev_c * 100.0,
+        chg_5d_pct=(last_c - c5) / c5 * 100.0,
+        chg_20d_pct=(last_c - c20) / c20 * 100.0,
+    )
+
+
+def fetch_ai_assets_and_catalysts(
+    config: dict[str, Any],
+    *,
+    window_start: datetime,
+    window_end: datetime,
+) -> tuple[list[AIAssetQuote], list[NewsItem], list[SourceStatus]]:
+    """Fetch overnight AI asset price performance (Yahoo Finance) and brief catalyst headlines."""
+    ai_cfg = config.get("ai_assets") or {}
+    if not ai_cfg.get("enabled", False):
+        return [], [], []
+
+    timeout = int(config.get("request_timeout_seconds", 20))
+    tickers = ai_cfg.get("tickers") or []
+    quotes_by_sym: dict[str, AIAssetQuote] = {}
+    statuses: list[SourceStatus] = []
+
+    if tickers:
+        ok_cnt = 0
+        errs: list[str] = []
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = {
+                pool.submit(_fetch_single_yahoo_quote, t, timeout): t for t in tickers
+            }
+            for fut in as_completed(futs):
+                t = futs[fut]
+                try:
+                    q = fut.result()
+                    if q is not None:
+                        quotes_by_sym[t["symbol"]] = q
+                        ok_cnt += 1
+                    else:
+                        errs.append(f"{t['symbol']}: 空数据")
+                except Exception as exc:
+                    errs.append(f"{t['symbol']}: {type(exc).__name__}")
+
+        statuses.append(
+            SourceStatus(
+                category="ai_assets",
+                source_name="Yahoo Finance (AI 核心资产行情)",
+                url="https://query1.finance.yahoo.com",
+                ok=ok_cnt > 0,
+                fetched_count=ok_cnt,
+                error="; ".join(errs[:3]),
+            )
+        )
+
+    ordered_quotes = [
+        quotes_by_sym[t["symbol"]] for t in tickers if t["symbol"] in quotes_by_sym
+    ]
+
+    catalysts: list[NewsItem] = []
+    for feed in ai_cfg.get("catalyst_rss") or []:
+        if not feed.get("enabled"):
+            continue
+        name, url = feed["name"], feed["url"]
+        try:
+            xml_text = http_get_text(url, timeout=timeout)
+            items = parse_rss_items(
+                xml_text,
+                category="ai_catalyst",
+                source_name=name,
+                is_official=False,
+            )
+            recent = [
+                it
+                for it in items
+                if window_start <= it.published_at <= window_end
+            ]
+            recent.sort(key=lambda x: -x.published_at.timestamp())
+            catalysts.extend(recent[:8])
+            statuses.append(SourceStatus("ai_assets", name, url, True, len(recent)))
+        except Exception as exc:
+            statuses.append(SourceStatus("ai_assets", name, url, False, 0, str(exc)))
+
+    return ordered_quotes, catalysts[:8], statuses

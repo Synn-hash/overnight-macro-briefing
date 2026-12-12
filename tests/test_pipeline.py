@@ -11,7 +11,7 @@ from src.fetchers import (
     parse_treasury_html,
 )
 from src.formatter import build_subject, render_html, render_markdown
-from src.models import NewsItem, SourceStatus
+from src.models import AIAssetQuote, NewsItem, SourceStatus
 from src.notifiers import split_text_by_utf8_bytes
 from src.processor import filter_and_organize
 from src.summarizer import build_rule_based_report
@@ -184,6 +184,33 @@ class PipelineTests(unittest.TestCase):
         for chunk in chunks:
             self.assertLessEqual(len(chunk.encode("utf-8")), 1250)
 
+    def test_include_keywords_filters_middle_east_rss(self) -> None:
+        rss = """<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel>
+          <item>
+            <title>Oil tankers reroute around Strait of Hormuz amid Iran tensions</title>
+            <link>https://example.com/me1</link>
+            <description>Shipping disruption intensifies.</description>
+            <pubDate>Fri, 11 Dec 2026 20:00:00 +0000</pubDate>
+          </item>
+          <item>
+            <title>Local European football match ends in a draw</title>
+            <link>https://example.com/sports1</link>
+            <description>Sports update.</description>
+            <pubDate>Fri, 11 Dec 2026 20:00:00 +0000</pubDate>
+          </item>
+        </channel></rss>
+        """
+        items = parse_rss_items(
+            rss,
+            category="middle_east",
+            source_name="Al Jazeera Middle East",
+            is_official=True,
+            include_keywords=["iran", "hormuz", "israel"],
+        )
+        self.assertEqual(len(items), 1)
+        self.assertIn("Hormuz", items[0].title)
+
     def test_rule_based_report_renders_markdown_and_html(self) -> None:
         now = datetime(2026, 12, 12, 0, 0, tzinfo=timezone.utc)
         item = NewsItem(
@@ -196,8 +223,28 @@ class PipelineTests(unittest.TestCase):
             is_official=True,
             summary="The Council voted unanimously to update guidance.",
         )
+        me_item = NewsItem(
+            item_id="me1",
+            category="middle_east",
+            title="Oil tankers reroute near Strait of Hormuz",
+            url="https://bbc.co.uk/me1",
+            published_at=now - timedelta(hours=2),
+            source_name="BBC Middle East",
+            is_official=True,
+            summary="Shipping insurers raise Gulf premiums.",
+        )
+        ai_quote = AIAssetQuote(
+            symbol="NVDA",
+            name="英伟达 NVIDIA",
+            group="AI 算力芯片",
+            trade_date="2026-12-11",
+            close=127.53,
+            chg_1d_pct=1.56,
+            chg_5d_pct=4.12,
+            chg_20d_pct=-2.30,
+        )
         report = build_rule_based_report(
-            grouped_items={"trump": [], "fed": [], "treasury": [item]},
+            grouped_items={"trump": [], "fed": [], "treasury": [item], "middle_east": [me_item]},
             source_statuses=[
                 SourceStatus("treasury", "U.S. Treasury", "https://home.treasury.gov", True, 1)
             ],
@@ -205,12 +252,18 @@ class PipelineTests(unittest.TestCase):
             window_start=now - timedelta(hours=24),
             window_end=now,
             lookback_hours=24,
+            ai_quotes=[ai_quote],
         )
         subject = build_subject(report)
         md = render_markdown(report)
         html_doc = render_html(report)
         self.assertIn("财政部1", subject)
+        self.assertIn("中东1", subject)
+        self.assertIn("AI资产", subject)
         self.assertIn("Treasury Releases Annual Report", md)
+        self.assertIn("NVDA", md)
+        self.assertIn("中东地缘局势", html_doc)
+        self.assertIn("英伟达 NVIDIA", html_doc)
         self.assertIn("<!DOCTYPE html>", html_doc)
         self.assertIn("sb0710", html_doc)
 

@@ -5,10 +5,35 @@
   "max_items_per_category": {
     "trump": 15,
     "fed": 12,
-    "treasury": 12
+    "treasury": 12,
+    "middle_east": 12
   },
-  "max_supplemental_per_category": 5,
+  "max_supplemental_per_category": 6,
   "request_timeout_seconds": 20,
+  "ai_assets": {
+    "enabled": true,
+    "tickers": [
+      {"symbol": "NVDA", "name": "英伟达 NVIDIA", "group": "AI 算力芯片"},
+      {"symbol": "AVGO", "name": "博通 Broadcom", "group": "AI 算力芯片"},
+      {"symbol": "TSM", "name": "台积电 TSM", "group": "AI 算力芯片"},
+      {"symbol": "AMD", "name": "超威 AMD", "group": "AI 算力芯片"},
+      {"symbol": "MSFT", "name": "微软 Microsoft", "group": "AI 平台与云巨头"},
+      {"symbol": "GOOGL", "name": "谷歌 Alphabet", "group": "AI 平台与云巨头"},
+      {"symbol": "META", "name": "Meta", "group": "AI 平台与云巨头"},
+      {"symbol": "ORCL", "name": "甲骨文 Oracle", "group": "AI 平台与云巨头"},
+      {"symbol": "SOXX", "name": "费城半导体 ETF", "group": "AI 指数与电力基建"},
+      {"symbol": "QQQ", "name": "纳斯达克100 ETF", "group": "AI 指数与电力基建"},
+      {"symbol": "VRT", "name": "维谛技术 Vertiv", "group": "AI 指数与电力基建"},
+      {"symbol": "CEG", "name": "Constellation 核电", "group": "AI 指数与电力基建"}
+    ],
+    "catalyst_rss": [
+      {
+        "enabled": true,
+        "name": "Google News (AI 资产异动催化)",
+        "url": "https://news.google.com/rss/search?q=(NVIDIA+OR+Broadcom+OR+TSMC+OR+AMD+OR+Oracle+OR+%22AI+stocks%22+OR+semiconductor)+(earnings+OR+guidance+OR+rally+OR+drop+OR+capex+OR+chips+OR+%22data+center%22)+when:1d&hl=en-US&gl=US&ceid=US:en"
+      }
+    ]
+  },
   "sources": {
     "trump": {
       "label": "特朗普动态",
@@ -83,6 +108,54 @@
           "enabled": true,
           "name": "Google News (美国财政部与财长表态)",
           "url": "https://news.google.com/rss/search?q=(%22Treasury+Secretary%22+OR+Bessent+OR+%22U.S.+Treasury%22)+(yields+OR+debt+OR+bond+OR+dollar+OR+tariff+OR+sanctions+OR+remarks+OR+says+OR+statement)+when:1d&hl=en-US&gl=US&ceid=US:en"
+        }
+      ]
+    },
+    "middle_east": {
+      "label": "中东地缘局势",
+      "official_rss": [
+        {
+          "enabled": true,
+          "name": "BBC Middle East",
+          "url": "https://feeds.bbci.co.uk/news/world/middle_east/rss.xml"
+        },
+        {
+          "enabled": true,
+          "name": "Al Jazeera Middle East",
+          "url": "https://www.aljazeera.com/xml/rss/all.xml",
+          "include_keywords": [
+            "iran",
+            "israel",
+            "gaza",
+            "hormuz",
+            "red sea",
+            "houthi",
+            "yemen",
+            "lebanon",
+            "hezbollah",
+            "syria",
+            "saudi",
+            "gulf",
+            "middle east",
+            "tanker",
+            "oil",
+            "ceasefire",
+            "tehran",
+            "netanyahu",
+            "eisenkot"
+          ]
+        }
+      ],
+      "supplemental_rss": [
+        {
+          "enabled": true,
+          "name": "Google News (中东能源与海峡航运)",
+          "url": "https://news.google.com/rss/search?q=(Iran+OR+%22Strait+of+Hormuz%22+OR+%22Red+Sea%22+OR+Houthi+OR+%22Persian+Gulf%22)+(oil+OR+tanker+OR+shipping+OR+blockade+OR+military+OR+ceasefire+OR+sanctions)+when:1d&hl=en-US&gl=US&ceid=US:en"
+        },
+        {
+          "enabled": true,
+          "name": "Google News (以色列与中东战局外交)",
+          "url": "https://news.google.com/rss/search?q=(Israel+OR+Iran+OR+Gaza+OR+Lebanon+OR+%22Middle+East%22)+(ceasefire+OR+strike+OR+talks+OR+military+OR+diplomacy)+when:1d&hl=en-US&gl=US&ceid=US:en"
         }
       ]
     }

@@ -8,11 +8,12 @@ from typing import Any
 
 BJT = timezone(timedelta(hours=8))
 
-CATEGORY_ORDER = ("trump", "fed", "treasury")
+CATEGORY_ORDER = ("trump", "fed", "treasury", "middle_east")
 CATEGORY_LABELS = {
     "trump": "特朗普动态",
     "fed": "美联储表态",
     "treasury": "美国财政部表态",
+    "middle_east": "中东地缘局势",
 }
 
 
@@ -26,11 +27,37 @@ def format_bjt(dt: datetime | None) -> str:
 
 
 @dataclass
+class AIAssetQuote:
+    """Overnight / latest US close price metrics for a tracked AI asset."""
+
+    symbol: str
+    name: str
+    group: str
+    trade_date: str
+    close: float
+    chg_1d_pct: float
+    chg_5d_pct: float
+    chg_20d_pct: float
+
+    def to_prompt_dict(self) -> dict[str, Any]:
+        return {
+            "symbol": self.symbol,
+            "name": self.name,
+            "group": self.group,
+            "trade_date": self.trade_date,
+            "close": round(self.close, 2),
+            "chg_1d_pct": round(self.chg_1d_pct, 2),
+            "chg_5d_pct": round(self.chg_5d_pct, 2),
+            "chg_20d_pct": round(self.chg_20d_pct, 2),
+        }
+
+
+@dataclass
 class NewsItem:
     """Normalized single event/post collected from an official or media feed."""
 
     item_id: str
-    category: str  # "trump" | "fed" | "treasury"
+    category: str  # "trump" | "fed" | "treasury" | "middle_east" | "ai_catalyst"
     title: str
     url: str
     published_at: datetime  # timezone-aware UTC
@@ -49,7 +76,7 @@ class NewsItem:
         return {
             "id": self.item_id,
             "category": self.category,
-            "source_tier": "一手官方源" if self.is_official else "媒体补充源",
+            "source_tier": "一手/主通讯社" if self.is_official else "媒体补充源",
             "source_name": self.source_name,
             "published_bjt": self.published_bjt,
             "published_utc": self.published_at.astimezone(timezone.utc).strftime(
@@ -104,6 +131,8 @@ class BriefingReport:
     entries_by_category: dict[str, list[StructuredEntry]]
     raw_items_by_category: dict[str, list[NewsItem]]
     source_statuses: list[SourceStatus]
+    ai_quotes: list[AIAssetQuote] = field(default_factory=list)
+    ai_commentary: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     @property
