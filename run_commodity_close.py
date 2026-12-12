@@ -76,6 +76,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="忽略非交易日跳过逻辑（用于周末/节假日手动试跑）",
     )
     parser.add_argument(
+        "--date",
+        default=None,
+        help="历史回溯指定交易日（格式 YYYY-MM-DD，切片截至该日收盘并按精确日期区间检索归因）",
+    )
+    parser.add_argument(
         "--output-dir",
         default="output",
         help="本地输出目录（默认: output）",
@@ -112,7 +117,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     dry_run = args.dry_run or get_bool_env("DRY_RUN", False)
     use_llm = (not args.no_llm) and (not get_bool_env("DISABLE_LLM", False))
-    skip_non_trading = (not args.force) and get_bool_env("SKIP_NON_TRADING_DAY", False)
+    as_of_date = (args.date or "").strip() or None
+    skip_non_trading = (not args.force) and (not as_of_date) and get_bool_env("SKIP_NON_TRADING_DAY", False)
 
     now_utc = datetime.now(timezone.utc)
     now_bjt = now_utc.astimezone(BJT)
@@ -121,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"[1/5] 采集国内 {len(config.get('varieties', []))} 个活跃主力品种 K 线并计算技术形态与比价..."
     )
-    varieties, klines, market_errors = fetch_domestic_technicals(config)
+    varieties, klines, market_errors = fetch_domestic_technicals(config, as_of_date=as_of_date)
     if not varieties:
         print("错误: 未能获取任何国内商品行情数据。", market_errors)
         return 1
@@ -142,8 +148,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"[2/5] 抓取海外 {len(config.get('global_varieties', []))} 大基准商品技术形态与宏观锚定..."
     )
-    global_varieties, global_errors = fetch_global_commodity_technicals(config)
-    macro_anchors = fetch_macro_anchors(config)
+    global_varieties, global_errors = fetch_global_commodity_technicals(config, as_of_date=market_date if as_of_date else None)
+    macro_anchors = fetch_macro_anchors(config, as_of_date=market_date if as_of_date else None)
     anomalies = detect_daily_anomalies(varieties, global_varieties)
     print(
         f"  - 获取海外商品 {len(global_varieties)} 项、宏观锚定 {len(macro_anchors)} 项 | 识别当日显著异动品种 {len(anomalies)} 个"
@@ -232,17 +238,24 @@ def main(argv: list[str] | None = None) -> int:
         else base_dir / args.output_dir
     )
     out_dir.mkdir(parents=True, exist_ok=True)
-    stamp = now_bjt.strftime("%Y%m%d_%H%M")
     txt_text = render_commodity_markdown(report)
     html_text = render_commodity_html(report)
 
-    (out_dir / f"commodity_{stamp}.txt").write_text(txt_text, encoding="utf-8")
-    (out_dir / f"commodity_{stamp}.html").write_text(html_text, encoding="utf-8")
-    latest_txt = out_dir / "commodity_latest.txt"
-    latest_html = out_dir / "commodity_latest.html"
-    latest_txt.write_text(txt_text, encoding="utf-8")
-    latest_html.write_text(html_text, encoding="utf-8")
-    print(f"  - 已保存本地文件: {latest_html} / {latest_txt}")
+    dated_txt = out_dir / f"commodity_{market_date}.txt"
+    dated_html = out_dir / f"commodity_{market_date}.html"
+    dated_txt.write_text(txt_text, encoding="utf-8")
+    dated_html.write_text(html_text, encoding="utf-8")
+    if not as_of_date:
+        stamp = now_bjt.strftime("%Y%m%d_%H%M")
+        (out_dir / f"commodity_{stamp}.txt").write_text(txt_text, encoding="utf-8")
+        (out_dir / f"commodity_{stamp}.html").write_text(html_text, encoding="utf-8")
+        latest_txt = out_dir / "commodity_latest.txt"
+        latest_html = out_dir / "commodity_latest.html"
+        latest_txt.write_text(txt_text, encoding="utf-8")
+        latest_html.write_text(html_text, encoding="utf-8")
+        print(f"  - 已保存本地文件: {latest_html} / {dated_html}")
+    else:
+        print(f"  - 已保存历史回溯文件: {dated_html} / {dated_txt}")
 
     if dry_run:
         print("[5/5] Dry-run 模式已开启，跳过邮件发送。")

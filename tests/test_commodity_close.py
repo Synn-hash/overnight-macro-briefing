@@ -292,6 +292,22 @@ class CommodityCloseTests(unittest.TestCase):
         self.assertNotIn("AP0", syms)
         self.assertNotIn("RU0", syms)
 
+        # Rollover switch day (e.g. M2701 @ 3157 -> M2705 opening @ 2902 and closing @ 2930, +0.96% intraday)
+        # must NOT be misclassified as a -7.19% crash anomaly!
+        roll_bars = [
+            OHLCVBar(f"2026-11-{(i % 28)+1:02d}", 3160.0, 3175.0, 3145.0, 3160.0, 600000, 1500000 - i * 4500, 3160.0)
+            for i in range(29)
+        ]
+        roll_bars.append(
+            OHLCVBar("2026-12-09", 2902.0, 2931.0, 2888.0, 2930.0, 499000, 1460000, 2915.0)
+        )
+        v_roll = compute_technicals({"symbol": "M0", "name": "豆粕", "exchange": "DCE", "sector": "农产"}, roll_bars)
+        assert v_roll is not None
+        self.assertTrue(v_roll.is_rollover)
+        self.assertAlmostEqual(v_roll.chg_1d_pct, (2930.0 - 2902.0) / 2902.0 * 100.0, places=2)
+        anom2 = detect_daily_anomalies([v_oil, v_ag, v_ec, v_ur, v_roll], [])  # type: ignore[list-item]
+        self.assertNotIn("M0", [x.symbol for x in anom2])
+
 
 if __name__ == "__main__":
     unittest.main()

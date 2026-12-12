@@ -434,7 +434,10 @@ def fetch_eastmoney_commodity_flashes(
     seen_ids: set[str] = set()
     sort_end = ""
     now_bjt = datetime.now(BJT)
-    eff_max_pages = max(max_pages, 6) if (now_bjt - window_end_bjt).total_seconds() > 3600 else max_pages
+    age_sec = (now_bjt - window_end_bjt).total_seconds()
+    if age_sec > 48 * 3600:
+        return [], "跳过（历史回溯由金十时间戳游标与日期定向检索覆盖）"
+    eff_max_pages = max(max_pages, 6) if age_sec > 3600 else max_pages
     try:
         for _ in range(eff_max_pages):
             url = (
@@ -487,6 +490,37 @@ def fetch_eastmoney_commodity_flashes(
         return items, f"OK（抓取 {len(items)} 条商品快讯）"
     except Exception as exc:
         return items, f"FAIL（{type(exc).__name__}: {exc}）"
+
+
+def _build_gnews_time_clause(
+    window_start_bjt: datetime, window_end_bjt: datetime
+) -> str:
+    """Use exact `after:/before:` date bounds for historical replay (>30h ago), or `when:Nd` for live runs."""
+    now_bjt = datetime.now(BJT)
+    if (now_bjt - window_end_bjt).total_seconds() > 30 * 3600:
+        d_after = (window_start_bjt - timedelta(days=1)).strftime("%Y-%m-%d")
+        d_before = (window_end_bjt + timedelta(days=1)).strftime("%Y-%m-%d")
+        return f"after:{d_after} before:{d_before}"
+    span_hours = max(
+        24,
+        int(round((max(now_bjt, window_end_bjt) - window_start_bjt).total_seconds() / 3600)) + 2,
+    )
+    days = max(1, (span_hours + 23) // 24)
+    return f"when:{days}d"
+
+
+def _rewrite_gnews_feed_window(
+    url: str, window_start_bjt: datetime, window_end_bjt: datetime, wallclock_span_hours: int
+) -> str:
+    if "news.google.com" not in url:
+        return url
+    now_bjt = datetime.now(BJT)
+    if (now_bjt - window_end_bjt).total_seconds() > 30 * 3600:
+        d_after = (window_start_bjt - timedelta(days=1)).strftime("%Y-%m-%d")
+        d_before = (window_end_bjt + timedelta(days=1)).strftime("%Y-%m-%d")
+        clause_enc = f"after:{d_after}+before:{d_before}"
+        return re.sub(r"when:\d+[dh]", clause_enc, url)
+    return adjust_gnews_window_url(url, wallclock_span_hours)
 
 
 def fetch_official_and_authoritative_news(
@@ -553,7 +587,9 @@ def fetch_official_and_authoritative_news(
             continue
         name = feed["name"]
         tier = feed.get("source_tier", "官方/权威")
-        url = adjust_gnews_window_url(feed["url"], wallclock_span_hours)
+        url = _rewrite_gnews_feed_window(
+            feed["url"], window_start_bjt, window_end_bjt, wallclock_span_hours
+        )
         is_off = tier in ("官方/交易所", "国际官方")
         try:
             xml_text = http_get_text(url, timeout=timeout, retries=2)
@@ -666,12 +702,7 @@ def fetch_targeted_anomaly_drivers(
     if not anomalies:
         return [], "跳过（无异动品种）"
 
-    now_bjt = datetime.now(BJT)
-    span_hours = max(
-        24,
-        int(round((max(now_bjt, window_end_bjt) - window_start_bjt).total_seconds() / 3600)) + 2,
-    )
-    days = max(1, (span_hours + 23) // 24)
+    time_clause = _build_gnews_time_clause(window_start_bjt, window_end_bjt)
 
     OIL_CHAIN = {"CL=F", "BZ=F", "SC0", "FU0", "LU0", "PX0", "TA0", "EG0"}
     BULLION_CHAIN = {"AU0", "AG0", "GC=F", "SI=F"}
@@ -683,8 +714,8 @@ def fetch_targeted_anomaly_drivers(
         en_dir = "fall OR falls OR drop OR plunge OR slide" if avg_oil < 0 else "rally OR rises OR surge OR jump"
         cn_dir = "大跌 OR 重挫 OR 下跌 OR 跳水" if avg_oil < 0 else "大涨 OR 走强 OR 飙升"
         oil_syms = [v.symbol for v in oil_anom]
-        q_en = urllib.parse.quote(f'("oil prices" OR "crude oil" OR "Oil falls" OR "Oil price" OR Brent OR WTI) ({en_dir}) when:{days}d')
-        q_cn = urllib.parse.quote(f'(原油 OR 国际油价 OR SC原油) ({cn_dir}) (停火 OR 中东 OR 伊朗 OR 欧佩克 OR 库存 OR 制裁) when:{days}d')
+        q_en = urllib.parse.quote(f'("oil prices" OR "crude oil" OR "Oil falls" OR "Oil rises" OR "Oil price" OR Brent OR WTI) ({en_dir}) {time_clause}')
+        q_cn = urllib.parse.quote(f'(原油 OR 国际油价 OR SC原油) ({cn_dir}) (停火 OR 中东 OR 伊朗 OR 欧佩克 OR 库存 OR 制裁) {time_clause}')
         tasks.append(("原油链异动归因(EN)", f"https://news.google.com/rss/search?q={q_en}&hl=en-US&gl=US&ceid=US:en", oil_syms))
         tasks.append(("原油链异动归因(CN)", f"https://news.google.com/rss/search?q={q_cn}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans", oil_syms))
 
@@ -694,8 +725,8 @@ def fetch_targeted_anomaly_drivers(
         en_dir = "fall OR drop OR plunge OR slide" if avg_bull < 0 else "rally OR surge OR jump OR record"
         cn_dir = "大跌 OR 暴跌 OR 跳水 OR 重挫" if avg_bull < 0 else "大涨 OR 走强 OR 突破"
         bull_syms = [v.symbol for v in bull_anom]
-        q_en = urllib.parse.quote(f'("gold prices" OR "silver prices" OR "Spot gold" OR "Gold set for" OR bullion) ({en_dir}) -Knights -NHL -Grads when:{days}d')
-        q_cn = urllib.parse.quote(f'(黄金 OR 白银 OR 沪银 OR 沪金) ({cn_dir}) (美联储 OR 加息 OR 降息 OR 美元 OR 停火) -直播 -抄底 when:{days}d')
+        q_en = urllib.parse.quote(f'("gold prices" OR "silver prices" OR "Spot gold" OR "Gold set for" OR bullion) ({en_dir}) -Knights -NHL -Grads {time_clause}')
+        q_cn = urllib.parse.quote(f'(黄金 OR 白银 OR 沪银 OR 沪金) ({cn_dir}) (美联储 OR 加息 OR 降息 OR 美元 OR 停火 OR 避险) -直播 -抄底 {time_clause}')
         tasks.append(("贵金属异动归因(EN)", f"https://news.google.com/rss/search?q={q_en}&hl=en-US&gl=US&ceid=US:en", bull_syms))
         tasks.append(("贵金属异动归因(CN)", f"https://news.google.com/rss/search?q={q_cn}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans", bull_syms))
 
@@ -711,7 +742,7 @@ def fetch_targeted_anomaly_drivers(
             continue
         seen_names.add(clean_name)
         cn_dir = "大涨 OR 走强 OR 上涨" if v.chg_1d_pct > 0 else "大跌 OR 走弱 OR 下跌"
-        q_v = urllib.parse.quote(f'("{clean_name}") ({cn_dir} OR 库存 OR 运价 OR 停产 OR 减产 OR 检修 OR 关税) -股份 -龙虎榜 when:{days}d')
+        q_v = urllib.parse.quote(f'("{clean_name}") ({cn_dir} OR 库存 OR 运价 OR 停产 OR 减产 OR 检修 OR 关税) -股份 -龙虎榜 {time_clause}')
         tasks.append((f"{clean_name}异动归因", f"https://news.google.com/rss/search?q={q_v}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans", [v.symbol]))
 
     def _run_one(label: str, url: str, syms: list[str]) -> list[FlashNewsItem]:
@@ -720,7 +751,7 @@ def fetch_targeted_anomaly_drivers(
             xml_text, category="anomaly_driver", source_name=label, is_official=False
         )
         out: list[FlashNewsItem] = []
-        for it in parsed[:18]:
+        for it in parsed[:30]:
             dt_bjt = it.published_at.astimezone(BJT)
             if dt_bjt < window_start_bjt or dt_bjt > window_end_bjt:
                 continue

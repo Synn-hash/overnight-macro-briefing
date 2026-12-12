@@ -103,6 +103,8 @@ class VarietyTechnicals:
     market: str = "domestic"  # "domestic" | "global"
     domestic_map: str = ""
     prev_1d_pct: float = 0.0
+    is_rollover: bool = False
+    raw_unadj_chg_1d_pct: float = 0.0
     anomaly_score: float = 0.0
     anomaly_reason: str = ""
     matched_news: list[dict[str, Any]] = field(default_factory=list)
@@ -421,7 +423,9 @@ def compute_technicals(
 
     c = latest.close
     prev_ref = prev.settle if prev.settle > 0 else prev.close
-    chg_1d = ((c - prev_ref) / prev_ref * 100.0) if prev_ref > 0 else 0.0
+    raw_chg_1d = ((c - prev_ref) / prev_ref * 100.0) if prev_ref > 0 else 0.0
+    open_gap_pct = ((latest.open - prev_ref) / prev_ref * 100.0) if (prev_ref > 0 and latest.open > 0) else 0.0
+    intraday_pct = ((c - latest.open) / latest.open * 100.0) if latest.open > 0 else raw_chg_1d
     prev2 = recent[-3]
     prev2_ref = prev2.settle if prev2.settle > 0 else prev2.close
     prev_1d = ((prev.close - prev2_ref) / prev2_ref * 100.0) if prev2_ref > 0 else 0.0
@@ -435,6 +439,23 @@ def compute_technicals(
         if prev.open_interest > 0 and latest.open_interest > 0
         else 0.0
     )
+
+    # Detect unadjusted Sina XX0 main-contract rollover switch day (e.g. 01 -> 05 switch with term-structure jump):
+    # Prior expiring contract OI was shrinking, then OI jumps >=6% with an open price gap >=2.1% (or extreme gap >=5.5%).
+    market_type = meta.get("market", "domestic")
+    prev_oi_shrinking = (
+        len(recent) >= 6
+        and recent[-5].open_interest > 0
+        and prev.open_interest < recent[-5].open_interest * 0.985
+    )
+    is_rollover = (
+        market_type == "domestic"
+        and abs(open_gap_pct) >= 2.1
+        and oi_chg_pct >= 6.0
+        and (prev_oi_shrinking or abs(open_gap_pct) >= 5.5 or oi_chg_pct >= 22.0)
+    )
+    # On rollover switch day, use new main contract's real open-to-close return instead of fake term-structure jump
+    chg_1d = intraday_pct if is_rollover else raw_chg_1d
     avg_vol_20 = _sma([b.volume for b in recent[-21:-1]], 20)
     vol_ratio = (latest.volume / avg_vol_20) if avg_vol_20 > 0 else 1.0
 
@@ -604,9 +625,11 @@ def compute_technicals(
         adx14=round(adx14, 1),
         bb_width_pct60=round(bb_width_pct60, 1),
         regime_tag=regime_tag,
-        market=meta.get("market", "domestic"),
+        market=market_type,
         domestic_map=meta.get("domestic_map", ""),
         prev_1d_pct=prev_1d,
+        is_rollover=is_rollover,
+        raw_unadj_chg_1d_pct=raw_chg_1d,
     )
 
 
@@ -617,7 +640,7 @@ def detect_daily_anomalies(
     max_items: int = 14,
     min_items: int = 4,
 ) -> list[VarietyTechnicals]:
-    """Filter ONLY varieties that experienced a meaningful daily anomaly (price shock, OI surge, or 20D breakout)."""
+    """Filter ONLY varieties that experienced a meaningful daily anomaly (excluding fake rollover jumps)."""
     all_v = list(varieties) + list(global_varieties)
     triggered: list[VarietyTechnicals] = []
     scored_all: list[VarietyTechnicals] = []
@@ -626,37 +649,47 @@ def detect_daily_anomalies(
         abs_1d = abs(v.chg_1d_pct)
         atr_thresh = max(1.6, 1.45 * v.atr14_pct) if v.atr14_pct > 0 else 2.0
         is_price_shock = abs_1d >= 2.0 or abs_1d >= atr_thresh
+        # Do NOT count OI jump or unadjusted 20D high/low break on a main-contract rollover switch day as an anomaly
         is_oi_surge = (
-            v.market == "domestic" and abs(v.oi_chg_pct) >= 12.0 and abs_1d >= 1.0
+            v.market == "domestic"
+            and (not v.is_rollover)
+            and abs(v.oi_chg_pct) >= 12.0
+            and abs_1d >= 1.0
         )
         is_key_breakout = (
-            v.breakout_signal in ("突破20日新高", "跌破20日新低") and abs_1d >= 1.3
+            (not v.is_rollover)
+            and v.breakout_signal in ("突破20日新高", "跌破20日新低")
+            and abs_1d >= 1.3
         )
 
         reasons: list[str] = []
-        if abs_1d >= 4.0:
+        if v.is_rollover:
+            reasons.append(f"主力换月日(新主力日内{v.chg_1d_pct:+.2f}%)")
+        elif abs_1d >= 4.0:
             reasons.append("单日重挫" if v.chg_1d_pct < 0 else "单日暴涨")
         elif is_price_shock:
             reasons.append("显著下跌" if v.chg_1d_pct < 0 else "显著上涨")
 
-        if v.breakout_signal != "区间运行":
+        if (not v.is_rollover) and v.breakout_signal != "区间运行":
             reasons.append(v.breakout_signal)
 
-        if v.market == "domestic":
+        if v.market == "domestic" and not v.is_rollover:
             if abs(v.oi_chg_pct) >= 18.0:
-                reasons.append(f"持仓巨变{v.oi_chg_pct:+.1f}%(含资金/换月)")
+                reasons.append(f"持仓巨变{v.oi_chg_pct:+.1f}%")
             elif abs(v.oi_chg_pct) >= 6.0:
                 reasons.append(f"{v.oi_flow_tag}(仓{v.oi_chg_pct:+.1f}%)")
             elif v.oi_flow_tag != "量仓平稳":
                 reasons.append(v.oi_flow_tag)
-        elif v.vol_ratio_20d >= 1.5:
+        elif v.market == "global" and v.vol_ratio_20d >= 1.5:
             reasons.append(f"放量{v.vol_ratio_20d:.1f}x")
 
         v.anomaly_reason = " · ".join(reasons) if reasons else v.ma_alignment
+        eff_oi_weight = 0.0 if v.is_rollover else (min(abs(v.oi_chg_pct), 25.0) * 0.14 if v.market == "domestic" else 0.0)
+        eff_brk_weight = 0.0 if v.is_rollover else (4.0 if v.breakout_signal in ("突破20日新高", "跌破20日新低") else 0.0)
         v.anomaly_score = (
             abs_1d * 3.5
-            + (min(abs(v.oi_chg_pct), 25.0) * 0.14 if v.market == "domestic" else 0.0)
-            + (4.0 if v.breakout_signal in ("突破20日新高", "跌破20日新低") else 0.0)
+            + eff_oi_weight
+            + eff_brk_weight
             + (1.5 if v.vol_ratio_20d >= 1.5 else 0.0)
         )
         scored_all.append(v)
@@ -692,18 +725,21 @@ def _fetch_sina_hq_batch(symbols: list[str], timeout: int = 12) -> dict[str, Liv
 
 def fetch_domestic_technicals(
     config: dict[str, Any],
+    *,
+    as_of_date: str | None = None,
 ) -> tuple[list[VarietyTechnicals], dict[str, list[OHLCVBar]], list[str]]:
-    """Fetch K-lines + live quotes for all configured domestic commodities in parallel."""
+    """Fetch K-lines + live quotes for all configured domestic commodities in parallel (optionally sliced <= as_of_date)."""
     varieties = config.get("varieties", [])
     timeout = int(config.get("request_timeout_seconds", 15))
     symbols = [v["symbol"] for v in varieties]
     errors: list[str] = []
 
     live_quotes: dict[str, LiveQuote] = {}
-    try:
-        live_quotes = _fetch_sina_hq_batch(symbols, timeout=timeout)
-    except Exception as exc:
-        errors.append(f"新浪实时快照抓取失败: {exc}")
+    if not as_of_date:
+        try:
+            live_quotes = _fetch_sina_hq_batch(symbols, timeout=timeout)
+        except Exception as exc:
+            errors.append(f"新浪实时快照抓取失败: {exc}")
 
     klines: dict[str, list[OHLCVBar]] = {}
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -716,7 +752,10 @@ def fetch_domestic_technicals(
             sym = v["symbol"]
             try:
                 bars = fut.result()
-                klines[sym] = merge_completed_day_bar(bars, live_quotes.get(sym))
+                merged = merge_completed_day_bar(bars, live_quotes.get(sym))
+                if as_of_date:
+                    merged = [b for b in merged if b.date <= as_of_date]
+                klines[sym] = merged
             except Exception as exc:
                 errors.append(f"{v['name']}({sym}) K线抓取失败: {exc}")
 
@@ -775,6 +814,8 @@ def _fetch_single_yahoo_kline(symbol: str, timeout: int = 15) -> list[OHLCVBar]:
 
 def fetch_global_commodity_technicals(
     config: dict[str, Any],
+    *,
+    as_of_date: str | None = None,
 ) -> tuple[list[VarietyTechnicals], list[str]]:
     """Fetch 6-month OHLCV for configured overseas benchmark commodities and compute technical scores."""
     global_vars = config.get("global_varieties") or []
@@ -792,7 +833,10 @@ def fetch_global_commodity_technicals(
         for fut in as_completed(futs):
             v = futs[fut]
             try:
-                klines[v["symbol"]] = fut.result()
+                bars = fut.result()
+                if as_of_date:
+                    bars = [b for b in bars if b.date <= as_of_date]
+                klines[v["symbol"]] = bars
             except Exception as exc:
                 errors.append(f"外盘 {v['name']}({v['symbol']}) K线抓取失败: {exc}")
 
@@ -858,8 +902,12 @@ def compute_cross_variety_ratios(
     return ratios
 
 
-def fetch_macro_anchors(config: dict[str, Any]) -> list[MacroAnchorQuote]:
-    """Fetch global macro & commodity anchor quotes from Yahoo Finance (best-effort)."""
+def fetch_macro_anchors(
+    config: dict[str, Any],
+    *,
+    as_of_date: str | None = None,
+) -> list[MacroAnchorQuote]:
+    """Fetch global macro & commodity anchor quotes from Yahoo Finance (optionally sliced <= as_of_date)."""
     anchors = config.get("macro_anchors", [])
     timeout = int(config.get("request_timeout_seconds", 12))
     quotes: list[MacroAnchorQuote] = []
@@ -874,20 +922,20 @@ def fetch_macro_anchors(config: dict[str, Any]) -> list[MacroAnchorQuote]:
             res = data["chart"]["result"][0]
             timestamps = res.get("timestamp", [])
             closes_raw = res["indicators"]["quote"][0].get("close", [])
-            paired = [
-                (ts, c)
-                for ts, c in zip(timestamps, closes_raw)
-                if c is not None and c > 0
-            ]
+            paired = []
+            for ts, c in zip(timestamps, closes_raw):
+                if c is None or c <= 0:
+                    continue
+                d_str = datetime.fromtimestamp(ts, tz=timezone.utc).astimezone(BJT).strftime("%Y-%m-%d")
+                if as_of_date and d_str > as_of_date:
+                    continue
+                paired.append((ts, c, d_str))
             if len(paired) < 2:
                 continue
-            from datetime import datetime, timezone
-            from .models import BJT
 
-            last_ts, last_c = paired[-1]
+            last_ts, last_c, trade_date = paired[-1]
             prev_c = paired[-2][1]
             c5 = paired[-6][1] if len(paired) >= 6 else paired[0][1]
-            trade_date = datetime.fromtimestamp(last_ts, tz=timezone.utc).astimezone(BJT).strftime("%Y-%m-%d")
             quotes.append(
                 MacroAnchorQuote(
                     symbol=sym,
