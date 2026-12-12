@@ -2,14 +2,14 @@ name: Overnight Macro Briefing
 
 on:
   schedule:
-    # 每天 UTC 00:00 = 北京时间 08:00（含周末突发声明）
-    - cron: "0 0 * * *"
+    # 周一至周五 UTC 00:00 = 北京时间 08:00（仅工作日；周一自动回溯 48 小时，周二至周五 24 小时）
+    - cron: "0 0 * * 1-5"
   workflow_dispatch:
     inputs:
       lookback_hours:
-        description: "回溯小时数（默认 24）"
+        description: "回溯小时数（留空则自动：周一 48 小时、周二至周五 24 小时）"
         required: false
-        default: "24"
+        default: ""
         type: string
       dry_run:
         description: "仅生成不推送（调试用）"
@@ -40,7 +40,8 @@ jobs:
 
       - name: Run overnight macro briefing pipeline
         env:
-          LOOKBACK_HOURS: ${{ inputs.lookback_hours || '24' }}
+          LOOKBACK_HOURS: ${{ inputs.lookback_hours || '' }}
+          MONDAY_LOOKBACK_HOURS: "48"
           DRY_RUN: ${{ inputs.dry_run || false }}
           DISABLE_LLM: ${{ inputs.no_llm || false }}
           LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}

@@ -1,5 +1,6 @@
 {
   "lookback_hours": 24,
+  "monday_lookback_hours": 48,
   "fetch_article_excerpts": true,
   "max_excerpt_chars": 1500,
   "max_items_per_category": {

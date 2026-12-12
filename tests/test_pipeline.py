@@ -5,7 +5,9 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timedelta, timezone
 
+from run_briefing import resolve_lookback_hours
 from src.fetchers import (
+    adjust_gnews_window_url,
     extract_article_excerpt,
     parse_rss_items,
     parse_treasury_html,
@@ -183,6 +185,36 @@ class PipelineTests(unittest.TestCase):
         self.assertGreater(len(chunks), 1)
         for chunk in chunks:
             self.assertLessEqual(len(chunk.encode("utf-8")), 1250)
+
+    def test_monday_48h_window_and_gnews_url_scaling(self) -> None:
+        cfg = {"lookback_hours": 24, "monday_lookback_hours": 48}
+        # Monday 2026-12-14 08:00 BJT = 2026-12-14 00:00 UTC
+        monday_utc = datetime(2026, 12, 14, 0, 0, tzinfo=timezone.utc)
+        # Tuesday 2026-12-15 08:00 BJT = 2026-12-15 00:00 UTC
+        tuesday_utc = datetime(2026, 12, 15, 0, 0, tzinfo=timezone.utc)
+
+        self.assertEqual(
+            resolve_lookback_hours(
+                cli_hours=None, config=cfg, now_utc=monday_utc, env_hours_raw="", env_monday_hours_raw=""
+            ),
+            48,
+        )
+        self.assertEqual(
+            resolve_lookback_hours(
+                cli_hours=None, config=cfg, now_utc=tuesday_utc, env_hours_raw="", env_monday_hours_raw=""
+            ),
+            24,
+        )
+        self.assertEqual(
+            resolve_lookback_hours(
+                cli_hours=72, config=cfg, now_utc=monday_utc, env_hours_raw="", env_monday_hours_raw=""
+            ),
+            72,
+        )
+
+        gnews_url = "https://news.google.com/rss/search?q=Fed+when:1d&hl=en-US"
+        self.assertIn("when:2d", adjust_gnews_window_url(gnews_url, 48))
+        self.assertIn("when:1d", adjust_gnews_window_url(gnews_url, 24))
 
     def test_include_keywords_filters_middle_east_rss(self) -> None:
         rss = """<?xml version="1.0" encoding="UTF-8"?>

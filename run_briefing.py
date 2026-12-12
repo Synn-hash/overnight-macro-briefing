@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -19,6 +20,39 @@ from src.models import BJT, CATEGORY_LABELS, CATEGORY_ORDER, format_bjt
 from src.notifiers import dispatch_all
 from src.processor import filter_and_organize, load_seen_state, save_seen_state
 from src.summarizer import summarize_briefing
+
+
+def resolve_lookback_hours(
+    *,
+    cli_hours: int | None,
+    config: dict,
+    now_utc: datetime,
+    env_hours_raw: str | None = None,
+    env_monday_hours_raw: str | None = None,
+) -> int:
+    """Resolve effective lookback hours: CLI override > explicit env > Monday 48h > default 24h."""
+    if cli_hours is not None:
+        return cli_hours
+    if env_hours_raw is None:
+        env_hours_raw = os.environ.get("LOOKBACK_HOURS", "")
+    if env_hours_raw.strip():
+        try:
+            return int(env_hours_raw.strip())
+        except ValueError:
+            pass
+
+    now_bjt = now_utc.astimezone(BJT)
+    if now_bjt.weekday() == 0:  # Monday in Beijing Time
+        if env_monday_hours_raw is None:
+            env_monday_hours_raw = os.environ.get("MONDAY_LOOKBACK_HOURS", "")
+        if env_monday_hours_raw.strip():
+            try:
+                return int(env_monday_hours_raw.strip())
+            except ValueError:
+                pass
+        return int(config.get("monday_lookback_hours", 48))
+
+    return int(config.get("lookback_hours", 24))
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -75,23 +109,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     config = json.loads(config_path.read_text(encoding="utf-8"))
 
-    lookback_hours = (
-        args.hours
-        if args.hours is not None
-        else get_int_env("LOOKBACK_HOURS", int(config.get("lookback_hours", 24)))
+    now_utc = datetime.now(timezone.utc)
+    lookback_hours = resolve_lookback_hours(
+        cli_hours=args.hours,
+        config=config,
+        now_utc=now_utc,
     )
     dry_run = args.dry_run or get_bool_env("DRY_RUN", False)
     use_llm = (not args.no_llm) and (not get_bool_env("DISABLE_LLM", False))
     enable_state_dedup = get_bool_env("ENABLE_STATE_DEDUP", False)
 
-    now_utc = datetime.now(timezone.utc)
     window_end = now_utc
     window_start = now_utc - timedelta(hours=lookback_hours)
 
     print(
         f"[1/5] 开始采集信源与 AI 资产行情 | 覆盖窗口: {format_bjt(window_start)} ～ {format_bjt(window_end)}（近 {lookback_hours} 小时）"
     )
-    raw_items, statuses = fetch_all_sources(config)
+    raw_items, statuses = fetch_all_sources(config, lookback_hours=lookback_hours)
     ai_quotes, ai_catalysts, ai_statuses = fetch_ai_assets_and_catalysts(
         config, window_start=window_start, window_end=window_end
     )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import math
 import re
 import time
 import urllib.error
@@ -367,7 +368,17 @@ def enrich_official_excerpts(
             continue
 
 
-def fetch_all_sources(config: dict[str, Any]) -> tuple[list[NewsItem], list[SourceStatus]]:
+def adjust_gnews_window_url(url: str, lookback_hours: int) -> str:
+    """Scale Google News RSS `when:1d` parameter automatically when lookback_hours exceeds 24h."""
+    if "news.google.com/rss" not in url or lookback_hours <= 24:
+        return url
+    days = max(2, math.ceil(lookback_hours / 24))
+    return re.sub(r"when:\d+d", f"when:{days}d", url)
+
+
+def fetch_all_sources(
+    config: dict[str, Any], *, lookback_hours: int = 24
+) -> tuple[list[NewsItem], list[SourceStatus]]:
     """Fetch raw items across all configured Trump, Fed, and Treasury sources."""
     timeout = int(config.get("request_timeout_seconds", 20))
     sources_cfg = config.get("sources", {})
@@ -398,7 +409,7 @@ def fetch_all_sources(config: dict[str, Any]) -> tuple[list[NewsItem], list[Sour
     for sup in trump_cfg.get("supplemental_rss", []):
         if not sup.get("enabled"):
             continue
-        name, url = sup["name"], sup["url"]
+        name, url = sup["name"], adjust_gnews_window_url(sup["url"], lookback_hours)
         try:
             xml_text = http_get_text(url, timeout=timeout)
             items = parse_rss_items(
@@ -435,7 +446,7 @@ def fetch_all_sources(config: dict[str, Any]) -> tuple[list[NewsItem], list[Sour
     for sup in fed_cfg.get("supplemental_rss", []):
         if not sup.get("enabled"):
             continue
-        name, url = sup["name"], sup["url"]
+        name, url = sup["name"], adjust_gnews_window_url(sup["url"], lookback_hours)
         try:
             xml_text = http_get_text(url, timeout=timeout)
             items = parse_rss_items(
@@ -466,7 +477,7 @@ def fetch_all_sources(config: dict[str, Any]) -> tuple[list[NewsItem], list[Sour
     for sup in treasury_cfg.get("supplemental_rss", []):
         if not sup.get("enabled"):
             continue
-        name, url = sup["name"], sup["url"]
+        name, url = sup["name"], adjust_gnews_window_url(sup["url"], lookback_hours)
         try:
             xml_text = http_get_text(url, timeout=timeout)
             items = parse_rss_items(
@@ -504,7 +515,7 @@ def fetch_all_sources(config: dict[str, Any]) -> tuple[list[NewsItem], list[Sour
     for sup in me_cfg.get("supplemental_rss", []):
         if not sup.get("enabled"):
             continue
-        name, url = sup["name"], sup["url"]
+        name, url = sup["name"], adjust_gnews_window_url(sup["url"], lookback_hours)
         try:
             xml_text = http_get_text(url, timeout=timeout)
             items = parse_rss_items(
@@ -608,10 +619,11 @@ def fetch_ai_assets_and_catalysts(
     ]
 
     catalysts: list[NewsItem] = []
+    lookback_hours = max(1, int(round((window_end - window_start).total_seconds() / 3600)))
     for feed in ai_cfg.get("catalyst_rss") or []:
         if not feed.get("enabled"):
             continue
-        name, url = feed["name"], feed["url"]
+        name, url = feed["name"], adjust_gnews_window_url(feed["url"], lookback_hours)
         try:
             xml_text = http_get_text(url, timeout=timeout)
             items = parse_rss_items(
