@@ -181,10 +181,11 @@ def send_email_message(
     *,
     subject: str,
     plain_body: str,
-    html_body: str,
+    html_body: str | None = None,
     sender_display_name: str = "光大资配石忆宁",
+    plain_only: bool = True,
 ) -> NotifyResult:
-    """Send a generic multipart plain+HTML email using configured SMTP env vars."""
+    """Send a clean plain-text email (default) or optional multipart HTML email via SMTP."""
     host = os.environ.get("SMTP_HOST", "").strip()
     user = os.environ.get("SMTP_USER", "").strip()
     password = os.environ.get("SMTP_PASS", "").strip()
@@ -203,13 +204,16 @@ def send_email_message(
     display_name = os.environ.get("EMAIL_SENDER_NAME", "").strip() or sender_display_name
     recipients = [addr.strip() for addr in recipients_raw.split(",") if addr.strip()]
 
-    msg = MIMEMultipart("alternative")
+    if plain_only or not html_body:
+        msg = MIMEText(plain_body, "plain", "utf-8")
+    else:
+        msg = MIMEMultipart("alternative")
+        msg.attach(MIMEText(plain_body, "plain", "utf-8"))
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
+
     msg["Subject"] = Header(subject, "utf-8")
     msg["From"] = formataddr((str(Header(display_name, "utf-8")), sender))
     msg["To"] = ", ".join(recipients)
-
-    msg.attach(MIMEText(plain_body, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
 
     try:
         if port == 465:
@@ -227,19 +231,22 @@ def send_email_message(
             "电子邮件 (SMTP)",
             True,
             True,
-            f"发送成功（收件人 {len(recipients)} 位）",
+            f"发送成功（纯文本，收件人 {len(recipients)} 位）"
+            if (plain_only or not html_body)
+            else f"发送成功（收件人 {len(recipients)} 位）",
         )
     except Exception as exc:
         return NotifyResult("电子邮件 (SMTP)", True, False, f"发送异常: {exc}")
 
 
 def send_smtp_email(report: BriefingReport) -> NotifyResult:
-    """Send responsive HTML + plain-text email via SMTP (SSL 465 or STARTTLS 587)."""
+    """Send clean plain-text email via SMTP (SSL 465 or STARTTLS 587)."""
     return send_email_message(
         subject=build_subject(report),
         plain_body=render_markdown(report, compact=False),
-        html_body=render_html(report),
+        html_body=None,
         sender_display_name="光大资配石忆宁",
+        plain_only=True,
     )
 
 

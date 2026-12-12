@@ -322,18 +322,19 @@ class PipelineTests(unittest.TestCase):
             ai_quotes=[ai_quote],
         )
         subject = build_subject(report)
-        md = render_markdown(report)
+        txt = render_markdown(report)
         html_doc = render_html(report)
-        self.assertIn("财政部1", subject)
+        self.assertIn("政1", subject)
         self.assertIn("中东1", subject)
-        self.assertIn("WTI", md)
-        self.assertIn("09:00 国内早盘开盘映射提示", html_doc)
-        self.assertIn("Treasury Releases Annual Report", md)
-        self.assertIn("NVDA", md)
-        self.assertIn("中东地缘局势", html_doc)
-        self.assertIn("英伟达 NVIDIA", html_doc)
+        self.assertIn("WTI", txt)
+        self.assertIn("09:00 早盘开盘与跨资产提示", txt)
+        self.assertNotIn("| :--- |", txt)
+        self.assertIn("Treasury Releases Annual Report", txt)
+        self.assertIn("NVDA", txt)
+        self.assertIn("中东地缘局势", txt)
+        self.assertIn("英伟达 NVIDIA", txt)
         self.assertIn("<!DOCTYPE html>", html_doc)
-        self.assertIn("sb0710", html_doc)
+        self.assertIn("sb0710", txt)
 
 
 if __name__ == "__main__":

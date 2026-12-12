@@ -363,11 +363,11 @@ def fetch_official_and_authoritative_news(
                 if dt_bjt < window_start_bjt or dt_bjt > window_end_bjt:
                     continue
                 body = it.summary.replace("\n", " ").strip()
-                content = (
-                    f"{it.title} — {body[:180]}"
-                    if (body and it.title.lower()[:30] not in body.lower()[:60])
-                    else it.title
-                )
+                title_clean = it.title.strip()
+                if "news.google.com" in url or not body or title_clean.lower()[:20] in body.lower():
+                    content = title_clean
+                else:
+                    content = f"{title_clean}：{body[:160]}"
                 items.append(
                     FlashNewsItem(
                         news_id=f"off_{it.item_id}",
