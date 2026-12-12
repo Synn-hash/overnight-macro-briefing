@@ -739,16 +739,16 @@ def fetch_global_commodity_technicals(
 def compute_cross_variety_ratios(
     klines: dict[str, list[OHLCVBar]],
 ) -> list[CrossVarietyRatio]:
-    """Compute core institutional cross-commodity ratios/spreads and their 60-day percentiles."""
+    """Compute core institutional cross-commodity ratios/spreads with empirical leg decomposition (no macro dogma)."""
     specs = [
-        ("金银比", "AU0 / (AG0/1000)", "AU0", "AG0", lambda a, b: a / (b / 1000.0), "高于高位偏避险/金强银弱，回落偏工业与白银弹性"),
-        ("铜金比", "(CU0/1000) / AU0", "CU0", "AU0", lambda a, b: (a / 1000.0) / b, "上行反映增长/风险偏好改善，下行反映避险或衰退定价"),
-        ("螺矿比", "RB0 / I0", "RB0", "I0", lambda a, b: a / b, "上行反映钢厂成材相对铁矿走强/利润修复，下行反映炉料偏强"),
-        ("卷螺差", "HC0 - RB0", "HC0", "RB0", lambda a, b: a - b, "扩大反映制造业板材需求相对地产建材偏强"),
-        ("油粕比", "Y0 / M0", "Y0", "M0", lambda a, b: a / b, "上行反映油脂相对蛋白粕走强（生柴/棕榈油驱动）"),
+        ("金银比", "AU0 / (AG0/1000)", "AU0", "沪金", "AG0", "沪银", lambda a, b: a / (b / 1000.0)),
+        ("铜金比", "(CU0/1000) / AU0", "CU0", "沪铜", "AU0", "沪金", lambda a, b: (a / 1000.0) / b),
+        ("螺矿比", "RB0 / I0", "RB0", "螺纹", "I0", "铁矿", lambda a, b: a / b),
+        ("卷螺差", "HC0 - RB0", "HC0", "热卷", "RB0", "螺纹", lambda a, b: a - b),
+        ("油粕比", "Y0 / M0", "Y0", "豆油", "M0", "豆粕", lambda a, b: a / b),
     ]
     ratios: list[CrossVarietyRatio] = []
-    for name, formula, sym_a, sym_b, fn, interp in specs:
+    for name, formula, sym_a, name_a, sym_b, name_b, fn in specs:
         bars_a = klines.get(sym_a) or []
         bars_b = klines.get(sym_b) or []
         if not bars_a or not bars_b:
@@ -763,6 +763,19 @@ def compute_cross_variety_ratios(
         prev5 = series[-6] if len(series) >= 6 else series[0]
         chg_5d = ((latest - prev5) / abs(prev5) * 100.0) if prev5 != 0 else 0.0
         pct_60 = (sum(1 for x in series if x <= latest) / len(series)) * 100.0
+
+        # Empirical leg decomposition over 1D & 5D to prevent macro over-interpretation
+        d_now = common_dates[-1]
+        d_prev1 = common_dates[-2]
+        d_prev5 = common_dates[-6] if len(common_dates) >= 6 else common_dates[0]
+        a_1d = (map_a[d_now] - map_a[d_prev1]) / map_a[d_prev1] * 100.0
+        b_1d = (map_b[d_now] - map_b[d_prev1]) / map_b[d_prev1] * 100.0
+        a_5d = (map_a[d_now] - map_a[d_prev5]) / map_a[d_prev5] * 100.0
+        b_5d = (map_b[d_now] - map_b[d_prev5]) / map_b[d_prev5] * 100.0
+        interp = (
+            f"实盘腿部拆解：单日{name_a}({a_1d:+.2f}%) vs {name_b}({b_1d:+.2f}%)；"
+            f"5日{name_a}({a_5d:+.2f}%) vs {name_b}({b_5d:+.2f}%)"
+        )
         ratios.append(
             CrossVarietyRatio(
                 name=name,

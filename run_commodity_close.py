@@ -21,12 +21,13 @@ from src.commodity_market import (
     fetch_macro_anchors,
 )
 from src.commodity_summarizer import summarize_commodity_close
-from src.env_loader import get_bool_env, get_int_env, load_dotenv
+from src.env_loader import get_bool_env, load_dotenv
 from src.jin10_news import (
     fetch_eastmoney_commodity_flashes,
     fetch_jin10_flashes,
     fetch_official_and_authoritative_news,
     filter_and_match_flashes,
+    resolve_causal_news_window,
 )
 from src.models import BJT
 from src.notifiers import send_email_message
@@ -99,10 +100,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     config = json.loads(config_path.read_text(encoding="utf-8"))
 
-    lookback_hours = (
+    import os
+
+    env_hours_raw = os.environ.get("COMMODITY_LOOKBACK_HOURS", "").strip()
+    explicit_hours = (
         args.hours
         if args.hours is not None
-        else get_int_env("COMMODITY_LOOKBACK_HOURS", int(config.get("lookback_hours", 24)))
+        else (int(env_hours_raw) if env_hours_raw.isdigit() else None)
     )
     dry_run = args.dry_run or get_bool_env("DRY_RUN", False)
     use_llm = (not args.no_llm) and (not get_bool_env("DISABLE_LLM", False))
@@ -144,10 +148,11 @@ def main(argv: list[str] | None = None) -> int:
     if global_errors:
         print(f"  - 海外局部告警: {global_errors[:3]}")
 
-    window_end_bjt = now_bjt
-    window_start_bjt = window_end_bjt - timedelta(hours=lookback_hours)
+    window_start_bjt, window_end_bjt, domestic_cutoff_bjt, lookback_hours = (
+        resolve_causal_news_window(market_date, now_bjt, explicit_hours)
+    )
     print(
-        f"[3/5] 采集多源官方/权威与快讯信息流（{window_start_bjt.strftime('%m-%d %H:%M')} ～ {window_end_bjt.strftime('%m-%d %H:%M')} BJT）..."
+        f"[3/5] 采集交易时段对齐的多源信息流（{window_start_bjt.strftime('%m-%d %H:%M')} ～ {window_end_bjt.strftime('%m-%d %H:%M')} BJT｜内盘因果截止 {domestic_cutoff_bjt.strftime('%m-%d %H:%M')}）..."
     )
     official_items, official_notes = fetch_official_and_authoritative_news(
         config=config,
@@ -173,14 +178,17 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  - 东方财富商品快讯: {em_status}")
 
     flashes, flashes_by_symbol = filter_and_match_flashes(
-        official_items + jin10_items + em_items, config
+        official_items + jin10_items + em_items,
+        config,
+        domestic_cutoff_bjt=domestic_cutoff_bjt,
     )
+    hard_fact_cnt = sum(1 for f in flashes if f.evidence_type == "硬事实催化")
     official_kept = sum(
         1 for f in flashes if f.source_tier in ("官方/交易所", "国际官方", "行业权威")
     )
     matched_var_cnt = sum(1 for v_list in flashes_by_symbol.values() if v_list)
     print(
-        f"  - 去重后保留 {len(flashes)} 条（含官方/行业权威 {official_kept} 条），命中 {matched_var_cnt} 个国内外品种"
+        f"  - 收敛去噪后保留 {len(flashes)} 条（硬事实催化 {hard_fact_cnt} 条 / 官方及行业权威 {official_kept} 条），有效匹配 {matched_var_cnt} 个国内外品种"
     )
 
     source_notes = [

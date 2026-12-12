@@ -18,33 +18,41 @@ from .commodity_market import (
 from .jin10_news import FlashNewsItem
 from .summarizer import _strip_json_fences
 
-COMMODITY_SYSTEM_PROMPT = """你是一名资深大宗商品多资产策略研究员，负责生成【核心结论扎实、下文零冗余数据复述】的精简盘后复盘日报。
-请严格依据提供的「国内 44 品种 + 海外 10 基准量化指标」、「5 组跨品种比价」与「多源官方/金十信息流」输出合法 JSON。
+COMMODITY_SYSTEM_PROMPT = """你是一名严谨克制的大宗商品多资产策略研究员，负责生成【核心结论扎实、因果逻辑收敛、零过度推断、下文零冗余数据复述】的精简盘后复盘日报。
+请严格依据提供的「国内 44 品种 + 海外 10 基准量化指标（含 causal_audit 因果预校验）」、「5 组跨品种比价（含实盘腿部拆解）」与「收敛去噪后的信息流」输出合法 JSON。
 
-强制规范：
-1. 扎实写好核心结论（executive_summary）：写 3 条信息密度高、逻辑完整的核心结论（每条 1-2 句：1条市场宽度与板块分化、1条当日最核心的官方/供需/地缘催化与持续性、1条跨品种比价极值与技术变盘/超买超卖观察）。
-2. 下文严禁复述行情数字：重点品种卡片标题栏已经展示了收盘价、日涨跌、5日涨跌、持仓变化、均线、ADX、评分和支撑阻力，正文里禁止再把价格、RSI、ADX、涨跌幅念一遍！只写【驱动原因】和【交易观察/证伪逻辑】。
-3. 事实严格溯源：禁止编造数据或消息来源；同时有官方源（交易所/部委/EIA/中钢协/统计局）与快讯时优先引官方源；无单品种催化直接写“盘面资金/技术驱动，无明确单品种新增消息”。
-4. 客观中性陈述语气：禁止感叹号、设问、修辞，少用转折词（但是/然而/不过）。
-5. 精简条数硬约束：
-   - focus_varieties：严格精选 Top 5 最具交易价值的异动品种；每条只需 news_driver（1句话讲明来源与供需/脉冲原因，50字内）与 watch_point（1句话讲明核心观察与证伪条件，45字内，标注【推断】）；tech_comment 留空字符串 ""（免除冗余技术指标文字复述）。
+【归因收敛四铁律（最高优先级，严禁违反）】：
+1. 三阶因果核验（时序 → 边际预期差 → 方向与量级匹配）：
+   - 时序硬约束：驱动事件必须发生在收盘前；标记为 `滞后持仓数据`（如 CFTC 截至周二持仓）只能作为持仓结构背景，严禁写成当日日盘涨跌的直接触发原因；`session_scope` 为 `外盘夜盘(国内15:00已收盘)` 的消息仅可解释海外基准品种，严禁归因于国内已收盘品种。
+   - 边际预期差约束：只有当日新增的硬事实（官方库存/仓单增减、产量/开工/发运变化、突发地缘停火/封航、关税/调保新政）才构成基本面驱动；已知长期静态背景或边缘行政琐事不得充当当日价格异动主因。
+   - 方向与量级匹配：微小局部消息不能解释大级别破位或全板块普跌/普涨；若单品种消息方向与当日涨跌相反，必须如实写“受外盘/板块共振拖累，单品种消息未主导盘面”，严禁强行牵强附会。
+2. 宁缺毋滥与诚实归因（区分直接催化、成本/板块传导、资金放大器）：
+   - 必须核对每个品种的 `causal_audit` 字段：当 `verified_hard_facts` 为空或不足以解释涨跌时，严禁强凑弱相关消息！必须将 `driver_type` 设为 `成本与板块联动` 或 `资金与技术驱动`，如实写“无明确单品种新增边际消息，主要受[外盘成本锚/板块普跌或普涨]传导及[空头增仓/多头减仓/技术破位]驱动”。
+   - 资金增减仓（增仓下行/减仓下行等）只是波动放大器而非基本面源头，严禁将资金行为虚构为供需恶化或改善。
+3. 比价极值去宏大叙事化：
+   - 解读跨品种比价极值时，严格依据 `interpretation` 中的【实盘腿部拆解】客观陈述分子与分母的实际涨跌强弱差（例如“沪银单日大跌而沪金抗跌推升金银比至95%分位”、“豆粕领跌而豆油相对抗跌推升油粕比至100%分位”），严禁脱离两腿实际涨跌机械套用“避险情绪占优”、“生柴驱动”、“衰退交易”等教科书套话。
+4. 版式精简与客观语气：
+   - executive_summary：写 3 条扎实克制的核心结论（1条市场宽度与内外盘/板块共振结构；1条当日经三阶核验确认的核心边际事实催化及脉冲/格局判断，无全局单一催化时如实写板块联动与资金主导；1条比价极值腿部强弱拆解与低波蓄势/超买超卖观察）。
+   - focus_varieties：精选 Top 5 异动品种；卡片标题已含价格/涨跌幅/评分/均线/支撑阻力，正文严禁再复述行情数字！tech_comment 固定留空 `""`；news_driver 1句话（55字内）写清经核验的边际驱动或板块/资金联动逻辑；watch_point 1句话（45字内，标注【推断】）写清后续验证指标与证伪条件。
    - signal_highlights：squeeze_breakout_watch 与 divergence_watch 各最多 2 条，每条 35 字以内。
-6. 输出必须是合法 JSON，不要附带任何额外解释文字。JSON Schema 如下：
+   - 陈述语气客观中性，禁止感叹号、设问、修辞，少用转折词（但是/然而/不过）。
+
+输出必须是合法 JSON，不要附带任何额外解释文字。JSON Schema 如下：
 {
   "executive_summary": [
-    "核心结论1：市场宽度、内外盘强弱与领涨领跌板块（1-2句）",
-    "核心结论2：最核心官方/交易所/国际机构催化及持续性判断（1-2句）",
-    "核心结论3：跨品种比价极值与技术变盘/超买超卖重点（1-2句）"
+    "核心结论1：市场宽度、内外盘联动与领涨领跌板块（1-2句）",
+    "核心结论2：经核验的核心边际催化与传导逻辑，区分外生脉冲与供需变化（1-2句）",
+    "核心结论3：跨品种比价极值（按两腿实际涨跌拆解）与技术变盘/超买超卖观察（1-2句）"
   ],
   "sector_summaries": [],
   "focus_varieties": [
     {
       "symbol": "代码，如 CU0 或 CL=F",
       "name": "品种名",
-      "driver_type": "供需格局 / 外生脉冲 / 宏观联动 / 纯技术资金",
-      "news_driver": "1句话：权威来源 + 核心驱动原因，不复述价格（50字内）",
+      "driver_type": "供需边际催化 / 外生事件脉冲 / 成本与板块联动 / 资金与技术驱动",
+      "news_driver": "1句话：经核验的硬事实来源与边际逻辑，或如实写无单品种新消息、受外盘/板块与量仓驱动（55字内）",
       "tech_comment": "",
-      "watch_point": "【推断】1句话：关键验证逻辑与证伪位（45字内）"
+      "watch_point": "【推断】1句话：关键现货/库存/事件验证指标与价格证伪位（45字内）"
     }
   ],
   "signal_highlights": {
@@ -54,6 +62,27 @@ COMMODITY_SYSTEM_PROMPT = """你是一名资深大宗商品多资产策略研究
     "divergence_watch": ["品种(代码)：背离或极端超买超卖提示（35字内，最多2条）"]
   }
 }"""
+
+EXTERNAL_ANCHOR_MAP: dict[str, tuple[str, str]] = {
+    "AU0": ("GC=F", "COMEX黄金"),
+    "AG0": ("SI=F", "COMEX白银"),
+    "CU0": ("HG=F", "COMEX铜"),
+    "SC0": ("CL=F", "WTI原油"),
+    "FU0": ("BZ=F", "Brent原油"),
+    "LU0": ("BZ=F", "Brent原油"),
+    "TA0": ("CL=F", "WTI原油成本锚"),
+    "PX0": ("CL=F", "WTI原油成本锚"),
+    "EG0": ("CL=F", "WTI原油成本锚"),
+    "PP0": ("CL=F", "WTI原油成本锚"),
+    "L0": ("CL=F", "WTI原油成本锚"),
+    "BR0": ("CL=F", "WTI原油成本锚"),
+    "M0": ("ZS=F", "CBOT大豆成本锚"),
+    "RM0": ("ZS=F", "CBOT大豆成本锚"),
+    "Y0": ("ZS=F", "CBOT大豆成本锚"),
+    "C0": ("ZC=F", "CBOT玉米"),
+    "SR0": ("SB=F", "ICE原糖"),
+    "CF0": ("CT=F", "ICE棉花"),
+}
 
 
 @dataclass
@@ -113,19 +142,102 @@ def _select_focus_candidates(
     flashes_by_symbol: dict[str, list[FlashNewsItem]],
     limit: int = 12,
 ) -> list[VarietyTechnicals]:
-    """Select high-priority varieties (big 1D movers, strong breakouts, or news-driven) for LLM focus."""
+    """Select high-priority varieties (big 1D movers, strong breakouts, or hard-fact driven) for LLM focus."""
     scored: list[tuple[float, VarietyTechnicals]] = []
     for v in varieties:
+        hard_cnt = sum(
+            1
+            for f in flashes_by_symbol.get(v.symbol, [])
+            if f.evidence_type == "硬事实催化"
+        )
         priority = (
-            abs(v.chg_1d_pct) * 3.0
+            abs(v.chg_1d_pct) * 3.2
             + abs(v.tech_score) * 0.12
             + (6.0 if v.breakout_signal in ("突破20日新高", "跌破20日新低") else 0.0)
-            + min(len(flashes_by_symbol.get(v.symbol, [])), 3) * 2.5
+            + min(hard_cnt, 2) * 2.2
             + (2.0 if v.oi_flow_tag in ("增仓上行", "增仓下行") else 0.0)
         )
         scored.append((priority, v))
     scored.sort(key=lambda x: -x[0])
     return [v for _, v in scored[:limit]]
+
+
+def _build_causal_audit(
+    v: VarietyTechnicals,
+    *,
+    sec_map: dict[str, dict[str, Any]],
+    global_map: dict[str, VarietyTechnicals],
+    flashes_by_symbol: dict[str, list[FlashNewsItem]],
+) -> dict[str, Any]:
+    """Pre-compute objective causal verification hints so the LLM does not over-extrapolate weak headlines."""
+    matched = flashes_by_symbol.get(v.symbol, [])
+    hard_facts = [
+        f"[{f.time_str} {f.source_tier}/{f.source}] {f.content[:180]}"
+        for f in matched
+        if f.evidence_type == "硬事实催化"
+    ][:3]
+    lagged_cot = [
+        f"[滞后持仓背景·非当日直接触发 {f.time_str}] {f.content[:140]}"
+        for f in matched
+        if f.evidence_type == "滞后持仓数据"
+    ][:1]
+
+    # Sector co-movement check
+    sec_info = sec_map.get(v.sector)
+    if sec_info and sec_info["count"] >= 2:
+        same_dir = (v.chg_1d_pct > 0 and sec_info["avg_1d_pct"] > 0.25) or (
+            v.chg_1d_pct < 0 and sec_info["avg_1d_pct"] < -0.25
+        )
+        rel_txt = "与板块同向共振" if same_dir else "相对板块独立分化"
+        sector_check = (
+            f"{v.sector}板块 {sec_info['up']}涨{sec_info['down']}跌"
+            f"（板块均涨跌 {sec_info['avg_1d_pct']:+.2f}%），{rel_txt}"
+        )
+    else:
+        sector_check = f"所属板块：{v.sector}"
+
+    # External cost/benchmark check
+    ext_check = "无直接外盘成本锚"
+    anchor_spec = EXTERNAL_ANCHOR_MAP.get(v.symbol)
+    if anchor_spec:
+        g_sym, g_label = anchor_spec
+        g_obj = global_map.get(g_sym)
+        if g_obj is not None:
+            co_dir = (v.chg_1d_pct * g_obj.chg_1d_pct) > 0
+            link_tag = "同向联动" if co_dir else "内外走势分化"
+            ext_check = f"对应外盘 {g_label}({g_sym}) 日涨跌 {g_obj.chg_1d_pct:+.2f}%（{link_tag}）"
+
+    # Flow amplifier role (explicitly framed as amplifier, not fundamental cause)
+    if v.market == "domestic":
+        flow_map = {
+            "增仓下行": f"空头主动增仓(持仓{v.oi_chg_pct:+.1f}%)放大跌势【资金放大器】",
+            "减仓下行": f"多头减仓离场(持仓{v.oi_chg_pct:+.1f}%)带动回落【平仓驱动】",
+            "增仓上行": f"多头主动增仓(持仓{v.oi_chg_pct:+.1f}%)放大涨势【资金放大器】",
+            "减仓上行": f"空头回补减仓(持仓{v.oi_chg_pct:+.1f}%)推动反弹【空平驱动】",
+        }
+        flow_role = flow_map.get(v.oi_flow_tag, f"量仓平稳(持仓{v.oi_chg_pct:+.1f}%)")
+    else:
+        flow_role = "外盘基准连续合约"
+
+    if not hard_facts:
+        guardrail = (
+            "该品种窗口内无经核验的单品种硬事实催化；严禁强凑弱相关消息，"
+            "必须依据板块共振、外盘锚联动及量仓结构归因为『成本与板块联动』或『资金与技术驱动』。"
+        )
+    else:
+        guardrail = (
+            "仅在 verified_hard_facts 与当日涨跌方向、时间及波动量级一致时采信为边际驱动；"
+            "若消息偏局部或与涨跌方向相反，必须如实写受板块/外盘共振主导。"
+        )
+
+    return {
+        "sector_resonance": sector_check,
+        "external_anchor_check": ext_check,
+        "flow_amplifier_role": flow_role,
+        "verified_hard_facts": hard_facts,
+        "lagged_positioning_note": lagged_cot,
+        "attribution_guardrail": guardrail,
+    }
 
 
 def build_rule_based_commodity_report(
@@ -320,32 +432,55 @@ def summarize_commodity_close(
         )
 
     sector_stats = _compute_sector_stats(varieties, sector_order)
+    sec_map = {s["sector"]: s for s in sector_stats}
+    global_map = {g.symbol: g for g in global_varieties}
     focus_candidates = _select_focus_candidates(varieties, flashes_by_symbol, limit=12)
     focus_symbols = {v.symbol for v in focus_candidates} | {g.symbol for g in global_varieties}
 
-    # Build compact single-shot payload prioritizing official/exchange sources + matched flashes
+    # Build compact single-shot payload strictly excluding sell-side opinion/forecast noise
+    eligible_flashes = [
+        fl for fl in flashes if fl.evidence_type != "机构观点/远期预期"
+    ]
     top_flashes: list[dict[str, Any]] = []
     seen_flash_ids: set[str] = set()
-    # 1) All official/exchange/international official items first (up to 18)
-    for fl in flashes:
-        if len(top_flashes) >= 18:
+    # 1) Verified hard-fact official/exchange/international agency items first (up to 16)
+    for fl in eligible_flashes:
+        if len(top_flashes) >= 16:
             break
-        if fl.source_tier in ("官方/交易所", "国际官方", "行业权威"):
+        if fl.evidence_type == "硬事实催化" and fl.source_tier in (
+            "官方/交易所",
+            "国际官方",
+            "行业权威",
+        ):
             seen_flash_ids.add(fl.news_id)
             top_flashes.append(fl.to_prompt_dict())
-    # 2) Flashes matched to focus varieties
+    # 2) Verified hard-fact flashes matched to focus & global varieties
     for sym in focus_symbols:
         for fl in flashes_by_symbol.get(sym, [])[:2]:
-            if fl.news_id not in seen_flash_ids and len(top_flashes) < 42:
+            if (
+                fl.evidence_type == "硬事实催化"
+                and fl.news_id not in seen_flash_ids
+                and len(top_flashes) < 36
+            ):
                 seen_flash_ids.add(fl.news_id)
                 top_flashes.append(fl.to_prompt_dict())
-    # 3) Pad with remaining top flashes up to 50 total
-    for fl in flashes:
-        if len(top_flashes) >= 50:
+    # 3) Pad with remaining hard-fact or non-opinion items up to 42 total
+    for fl in eligible_flashes:
+        if len(top_flashes) >= 42:
             break
         if fl.news_id not in seen_flash_ids:
             seen_flash_ids.add(fl.news_id)
             top_flashes.append(fl.to_prompt_dict())
+
+    def _with_audit(v: VarietyTechnicals) -> dict[str, Any]:
+        d = v.to_prompt_dict()
+        d["causal_audit"] = _build_causal_audit(
+            v,
+            sec_map=sec_map,
+            global_map=global_map,
+            flashes_by_symbol=flashes_by_symbol,
+        )
+        return d
 
     squeeze_candidates = [
         {
@@ -386,8 +521,8 @@ def summarize_commodity_close(
         ],
         "cross_variety_ratios": [r.to_prompt_dict() for r in cross_ratios],
         "sector_stats": sector_stats,
-        "global_varieties_detail": [g.to_prompt_dict() for g in global_varieties],
-        "focus_candidates_detail": [v.to_prompt_dict() for v in focus_candidates],
+        "global_varieties_detail": [_with_audit(g) for g in global_varieties],
+        "focus_candidates_detail": [_with_audit(v) for v in focus_candidates],
         "squeeze_candidates": squeeze_candidates,
         "all_domestic_compact": [
             {

@@ -52,6 +52,7 @@ def _grade_style(grade: str) -> tuple[str, str]:
 def _tier_style(tier: str) -> tuple[str, str]:
     mapping = {
         "官方/交易所": ("#991b1b", "#fee2e2"),
+        "官方/数据直报": ("#991b1b", "#fee2e2"),
         "国际官方": ("#1e3a8a", "#dbeafe"),
         "行业权威": ("#065f46", "#d1fae5"),
         "财经权威": ("#3730a3", "#eef2ff"),
@@ -247,9 +248,29 @@ def render_commodity_html(report: CommodityCloseReport) -> str:
             "</div>"
         )
 
-    # Top 5 Official & Core Flashes
+    # Top 5 Official & Core Hard-Fact Flashes (diversified across symbols, max 2 per primary symbol)
+    display_flashes = []
+    sym_quota: dict[str, int] = {}
+    for pool in (
+        [f for f in report.flashes if f.evidence_type == "硬事实催化"],
+        [
+            f
+            for f in report.flashes
+            if f.evidence_type not in ("硬事实催化", "机构观点/远期预期", "滞后持仓数据")
+        ],
+    ):
+        for f in pool:
+            if len(display_flashes) >= 5:
+                break
+            primary_key = f.matched_symbols[0] if f.matched_symbols else "MACRO"
+            if sym_quota.get(primary_key, 0) >= 2:
+                continue
+            sym_quota[primary_key] = sym_quota.get(primary_key, 0) + 1
+            display_flashes.append(f)
+        if len(display_flashes) >= 5:
+            break
     flash_rows = []
-    for fl in report.flashes[:5]:
+    for fl in display_flashes:
         tag = "、".join(fl.matched_symbols[:2]) if fl.matched_symbols else "宏观"
         t_fg, t_bg = _tier_style(fl.source_tier)
         link_html = (

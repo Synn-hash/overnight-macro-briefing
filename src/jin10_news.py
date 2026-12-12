@@ -8,7 +8,7 @@ import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from .fetchers import (
@@ -41,35 +41,173 @@ EASTMONEY_HEADERS = {
 # Short ASCII tickers that need word-boundary matching to avoid false positives (e.g. "PX", "PP", "TC")
 ASCII_BOUNDARY_CACHE: dict[str, re.Pattern[str]] = {}
 
-MACRO_COMMODITY_KEYWORDS = (
-    "期货",
-    "大宗商品",
-    "上期所",
-    "大商所",
-    "郑商所",
-    "广期所",
-    "能源中心",
-    "仓单",
-    "持仓",
-    "库存",
-    "开工率",
+SYSTEMIC_MACRO_KEYWORDS = (
     "美联储",
+    "鲍威尔",
+    "非农",
     "央行",
+    "降准",
+    "降息",
+    "LPR",
     "关税",
+    "出口退税",
     "制裁",
     "OPEC",
     "EIA",
+    "IEA",
     "USDA",
+    "WASDE",
     "MPOB",
     "PMI",
     "社融",
     "CPI",
     "PPI",
     "发改委",
+    "海关总署",
+    "收储",
+    "抛储",
+)
+
+OFFICIAL_CN_AGENCIES = (
+    "上期所",
+    "大商所",
+    "郑商所",
+    "广期所",
+    "上期能源",
+    "能源中心",
+    "发改委",
+    "统计局",
+    "农业农村部",
+    "商务部",
+    "海关总署",
+    "中钢协",
+    "央行",
+    "人民银行",
+    "财政部",
     "工信部",
-    "港口",
-    "限产",
+)
+
+EQUITY_AND_ADMIN_NOISE_PATTERNS = (
+    "担保函",
+    "董事会",
+    "股东大会",
+    "减持股份",
+    "增持股份",
+    "回购股份",
+    "可转债",
+    "龙虎榜",
+    "股权质押",
+    "股份质押",
+    "定增",
+    "业绩说明会",
+    "投资者关系",
+    "证券简称",
+    "瓦楞原纸",
+    "胶版印刷纸",
+)
+
+PROPAGANDA_AND_WRAP_NOISE_PATTERNS = (
+    "看着这片",
+    "连续三年丰收",
+    "高质量发展",
+    "圆满收官",
+    "大咖聊",
+    "圆桌论坛",
+    "夜盘收",
+    "早盘收盘",
+    "日间盘收",
+    "期货收盘",
+    "主力合约涨跌不一",
+    "主力合约收涨",
+    "主力合约收跌",
+    "国内期市开盘",
+    "期货夜盘开盘",
+    "早盘开盘",
+    "economic data due",
+    "among data due",
+    "Reframes Oil Supply Investment",
+)
+
+PRIMARY_DATA_RELEASE_MARKERS = (
+    "【经济数据】",
+    "上期所：",
+    "上期所本周",
+    "大商所仓单",
+    "郑商所仓单",
+    "SCFI",
+    "上海出口集装箱运价指数",
+    "海关总署：",
+    "国家统计局：",
+    "中钢协：",
+    "EIA原油库存",
+    "USDA出口销售",
+    "MPOB月报",
+)
+
+LAGGED_POSITION_PATTERNS = ("CFTC", "投机净多", "投机净空", "COT报告")
+
+OPINION_FORECAST_PATTERNS = (
+    "研报",
+    "机构观点",
+    "机构称",
+    "机构预计",
+    "机构分析",
+    "展望明年",
+    "明年供需",
+    "年度展望",
+    "年度策略",
+    "瑞银预计",
+    "高盛预计",
+    "摩根大通预计",
+    "花旗预计",
+    "澳新银行预计",
+    "分析师认为",
+    "分析师表示",
+    "策略师认为",
+)
+
+HARD_FACT_PATTERNS = (
+    "库存",
+    "仓单",
+    "累库",
+    "去库",
+    "产量",
+    "开工率",
+    "铁水",
+    "疏港",
+    "发运",
+    "到港",
+    "压榨",
+    "进口",
+    "出口",
+    "停产",
     "检修",
+    "减产",
+    "复产",
+    "罢工",
+    "封航",
+    "改道",
+    "停火",
+    "袭击",
+    "制裁",
+    "关税",
+    "保证金",
+    "手续费",
+    "限仓",
+    "提涨",
+    "提降",
+    "印标",
+    "收储",
+    "抛储",
+    "公布值",
+    "EIA",
+    "USDA",
+    "WASDE",
+    "MPOB",
+    "OPEC",
+    "中钢协",
+    "统计局",
+    "海关",
 )
 
 
@@ -81,6 +219,8 @@ class FlashNewsItem:
     content: str
     important: bool = False
     source_tier: str = "财经快讯"  # "官方/交易所" | "国际官方" | "行业权威" | "财经权威" | "财经快讯"
+    evidence_type: str = "常规行业资讯"  # "硬事实催化" | "常规行业资讯" | "滞后持仓数据" | "机构观点/远期预期"
+    session_scope: str = "国内及全球有效窗口"  # "国内及全球有效窗口" | "外盘夜盘(国内15:00已收盘)"
     url: str = ""
     matched_symbols: list[str] = field(default_factory=list)
     matched_sectors: list[str] = field(default_factory=list)
@@ -94,11 +234,41 @@ class FlashNewsItem:
             "time": self.time_str,
             "source": self.source,
             "source_tier": self.source_tier,
+            "evidence_type": self.evidence_type,
+            "session_scope": self.session_scope,
             "important": self.important,
             "symbols": self.matched_symbols,
             "sectors": self.matched_sectors,
             "content": self.content[:260],
         }
+
+
+def resolve_causal_news_window(
+    market_date: str,
+    now_bjt: datetime,
+    explicit_hours: int | None = None,
+) -> tuple[datetime, datetime, datetime, int]:
+    """Align news retrieval strictly with the completed trading session of `market_date`.
+
+    Returns (window_start_bjt, window_end_bjt, domestic_cutoff_bjt, effective_domestic_hours).
+    Prevents post-close / weekend news from leaking backward into an earlier trading day's attribution.
+    """
+    m_dt = datetime.strptime(market_date, "%Y-%m-%d").replace(tzinfo=BJT)
+    # Domestic daytime session closes at 15:00 BJT; exchange daily/weekly inventory & warrant releases finish by ~16:15 BJT
+    domestic_cutoff_bjt = m_dt.replace(hour=16, minute=15)
+    # Overseas session corresponding to market_date closes by 06:00 BJT the next morning
+    global_cutoff_bjt = (m_dt + timedelta(days=1)).replace(hour=6, minute=0)
+
+    if explicit_hours is not None and explicit_hours > 0:
+        eff_hours = explicit_hours
+    else:
+        # Monday close covers Friday 15:15 -> Monday 16:15 (73h, incl. Friday night session & weekend shocks)
+        eff_hours = 73 if m_dt.weekday() == 0 else 25
+
+    window_end_bjt = min(now_bjt, global_cutoff_bjt)
+    domestic_anchor_end = min(now_bjt, domestic_cutoff_bjt)
+    window_start_bjt = domestic_anchor_end - timedelta(hours=eff_hours)
+    return window_start_bjt, window_end_bjt, domestic_cutoff_bjt, eff_hours
 
 
 def _parse_bjt_time(raw: str) -> datetime | None:
@@ -232,8 +402,10 @@ def fetch_eastmoney_commodity_flashes(
     items: list[FlashNewsItem] = []
     seen_ids: set[str] = set()
     sort_end = ""
+    now_bjt = datetime.now(BJT)
+    eff_max_pages = max(max_pages, 6) if (now_bjt - window_end_bjt).total_seconds() > 3600 else max_pages
     try:
-        for _ in range(max_pages):
+        for _ in range(eff_max_pages):
             url = (
                 "https://np-weblist.eastmoney.com/comm/web/getFastNewsList"
                 f"?client=web&biz=web_724&fastColumn=106&sortEnd={urllib.parse.quote(sort_end)}"
@@ -295,8 +467,11 @@ def fetch_official_and_authoritative_news(
     """Fetch official exchange/agency RSS (EIA/Mining/OilPrice/CN exchanges) & Sina futures roll."""
     src_cfg = config.get("official_news_sources") or {}
     timeout = int(config.get("request_timeout_seconds", 15))
-    lookback_hours = max(
-        1, int(round((window_end_bjt - window_start_bjt).total_seconds() / 3600))
+    now_bjt = datetime.now(BJT)
+    # Google News `when:Nd` is always relative to wall-clock `now`, so compute span from `now_bjt` to `window_start_bjt`
+    wallclock_span_hours = max(
+        1,
+        int(round((max(now_bjt, window_end_bjt) - window_start_bjt).total_seconds() / 3600)) + 1,
     )
     items: list[FlashNewsItem] = []
     notes: list[str] = []
@@ -347,7 +522,7 @@ def fetch_official_and_authoritative_news(
             continue
         name = feed["name"]
         tier = feed.get("source_tier", "官方/权威")
-        url = adjust_gnews_window_url(feed["url"], lookback_hours)
+        url = adjust_gnews_window_url(feed["url"], wallclock_span_hours)
         is_off = tier in ("官方/交易所", "国际官方")
         try:
             xml_text = http_get_text(url, timeout=timeout, retries=2)
@@ -363,20 +538,25 @@ def fetch_official_and_authoritative_news(
                 if dt_bjt < window_start_bjt or dt_bjt > window_end_bjt:
                     continue
                 body = it.summary.replace("\n", " ").strip()
-                title_clean = it.title.strip()
+                title_clean = _clean_portal_title(it.title.strip())
                 if "news.google.com" in url or not body or title_clean.lower()[:20] in body.lower():
                     content = title_clean
                 else:
                     content = f"{title_clean}：{body[:160]}"
+                eff_tier = tier
+                if name == "国内交易所/部委官方定向" and not any(
+                    ag in content for ag in OFFICIAL_CN_AGENCIES
+                ):
+                    eff_tier = "财经快讯"
                 items.append(
                     FlashNewsItem(
                         news_id=f"off_{it.item_id}",
                         time_bjt=dt_bjt,
                         source=it.source_name,
-                        source_tier=tier,
+                        source_tier=eff_tier,
                         content=content[:320],
                         url=it.url,
-                        important=is_off,
+                        important=(eff_tier in ("官方/交易所", "国际官方")),
                     )
                 )
                 cnt += 1
@@ -389,27 +569,91 @@ def fetch_official_and_authoritative_news(
 
 TIER_PRIORITY = {
     "官方/交易所": 0,
+    "官方/数据直报": 0,
     "国际官方": 1,
     "行业权威": 2,
     "财经权威": 3,
     "财经快讯": 4,
 }
 
+EVIDENCE_PRIORITY = {
+    "硬事实催化": 0,
+    "常规行业资讯": 1,
+    "滞后持仓数据": 2,
+    "机构观点/远期预期": 3,
+}
+
+
+def _clean_portal_title(title: str) -> str:
+    """Strip noisy portal suffixes from Google News / Sina aggregated headlines."""
+    cleaned = re.sub(r"\|[^|]{2,40}_新浪[^\s]*", "", title)
+    cleaned = re.sub(r"_7x24快讯_[^\s-]+", "", cleaned)
+    cleaned = re.sub(
+        r"\s+-\s+(?:东方财富网|手机新浪网|新浪财经|新浪网|凤凰网|腾讯网|网易|搜狐|和讯网|金融界|同花顺财经|泛糖科技|我的钢铁网|证券时报网)$",
+        "",
+        cleaned,
+    )
+    return cleaned.strip()
+
+
+def _is_noise_or_tautology(content: str) -> bool:
+    """Reject A-share corporate filings, propaganda retrospectives, empty table titles, and pure price-wrap recaps."""
+    if any(pat in content for pat in EQUITY_AND_ADMIN_NOISE_PATTERNS):
+        return True
+    if any(pat in content for pat in PROPAGANDA_AND_WRAP_NOISE_PATTERNS):
+        return True
+    # Bare numberless daily data link titles, e.g. "20261211郑商所白糖期货持仓数据"
+    if len(content) <= 38 and any(
+        tag in content for tag in ("持仓数据", "仓单日报", "现货报价")
+    ):
+        if not any(ch in content for ch in ("增", "减", "升", "降", "涨", "跌", "%", "吨", "万手")):
+            return True
+    return False
+
+
+def classify_flash_evidence(content: str) -> str:
+    """Classify a flash item by causal credibility to prevent secondary opinions or lagged COT from posing as triggers."""
+    upper = content.upper()
+    if any(pat.upper() in upper for pat in LAGGED_POSITION_PATTERNS):
+        return "滞后持仓数据"
+    if any(pat in content for pat in OPINION_FORECAST_PATTERNS):
+        return "机构观点/远期预期"
+    if any(_keyword_in_text(pat, content) for pat in HARD_FACT_PATTERNS):
+        return "硬事实催化"
+    return "常规行业资讯"
+
 
 def filter_and_match_flashes(
     raw_flashes: list[FlashNewsItem],
     config: dict[str, Any],
+    *,
+    domestic_cutoff_bjt: datetime | None = None,
 ) -> tuple[list[FlashNewsItem], dict[str, list[FlashNewsItem]]]:
-    """Filter promo spam, keep commodity/macro relevant items, deduplicate, and match to domestic & global varieties."""
+    """Filter promo/equity/wrap noise, enforce domestic close causal cutoff, classify evidence, and match symbols."""
     promo_blocks = [kw.lower() for kw in config.get("promo_block_keywords", [])]
-    all_varieties = list(config.get("varieties", [])) + list(
-        config.get("global_varieties", [])
-    )
+    domestic_vars = list(config.get("varieties", []))
+    global_vars = list(config.get("global_varieties", []))
+    domestic_sym_set = {v["symbol"] for v in domestic_vars}
+    all_varieties = domestic_vars + global_vars
 
-    # Prioritize official/exchange/international agency sources first, then Jin10 important, then newest
+    # Pre-classify evidence type and promote verified structured official data releases
+    for it in raw_flashes:
+        it.content = _clean_portal_title(it.content)
+        it.evidence_type = classify_flash_evidence(it.content)
+        if it.source_tier == "财经快讯" and any(
+            mk in it.content for mk in PRIMARY_DATA_RELEASE_MARKERS
+        ):
+            it.source_tier = "官方/数据直报"
+            it.important = True
+        if domestic_cutoff_bjt is not None and it.time_bjt > domestic_cutoff_bjt:
+            it.session_scope = "外盘夜盘(国内15:00已收盘)"
+        else:
+            it.session_scope = "国内及全球有效窗口"
+
     ordered = sorted(
         raw_flashes,
         key=lambda x: (
+            EVIDENCE_PRIORITY.get(x.evidence_type, 2),
             TIER_PRIORITY.get(x.source_tier, 5),
             x.source != "金十数据",
             not x.important,
@@ -426,21 +670,36 @@ def filter_and_match_flashes(
             continue
         if item.content.startswith("国内新闻 1.") or "贺岁档" in item.content:
             continue
+        if _is_noise_or_tautology(item.content):
+            continue
+
+        after_domestic_close = (
+            domestic_cutoff_bjt is not None and item.time_bjt > domestic_cutoff_bjt
+        )
 
         matched_syms: list[str] = []
         matched_secs: list[str] = []
         for v in all_varieties:
+            # Temporal causality barrier: events occurring AFTER domestic close cannot explain domestic daytime close
+            if after_domestic_close and v["symbol"] in domestic_sym_set:
+                continue
             if any(_keyword_in_text(kw, item.content) for kw in v.get("keywords", [])):
                 matched_syms.append(v["symbol"])
                 if v["sector"] not in matched_secs:
                     matched_secs.append(v["sector"])
 
-        is_official_tier = item.source_tier in ("官方/交易所", "国际官方", "行业权威")
-        is_macro_commodity = any(
-            _keyword_in_text(kw, item.content) for kw in MACRO_COMMODITY_KEYWORDS
+        # Strict convergence: if no tracked variety is matched, only keep hard systemic macro/policy releases
+        is_systemic_macro = any(
+            _keyword_in_text(kw, item.content) for kw in SYSTEMIC_MACRO_KEYWORDS
         )
-        if not matched_syms and not is_official_tier and not (item.important and is_macro_commodity):
-            continue
+        if not matched_syms:
+            if not is_systemic_macro:
+                continue
+            if item.evidence_type == "机构观点/远期预期":
+                continue
+            is_authoritative = item.source_tier in ("官方/交易所", "国际官方") or item.important
+            if not is_authoritative:
+                continue
 
         if any(is_near_duplicate(item.content[:100], existing.content[:100], threshold=0.65) for existing in kept):
             continue
@@ -449,11 +708,15 @@ def filter_and_match_flashes(
         item.matched_sectors = matched_secs
         kept.append(item)
         for sym in matched_syms:
+            # Only attach direct hard facts or industry news to per-symbol causal bucket; skip sell-side forecasts
+            if item.evidence_type == "机构观点/远期预期":
+                continue
             if len(by_symbol[sym]) < 4:
                 by_symbol[sym].append(item)
 
     kept.sort(
         key=lambda x: (
+            EVIDENCE_PRIORITY.get(x.evidence_type, 2),
             TIER_PRIORITY.get(x.source_tier, 5),
             -int(x.important),
             -x.time_bjt.timestamp(),

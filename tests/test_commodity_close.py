@@ -26,7 +26,9 @@ from src.commodity_summarizer import build_rule_based_commodity_report
 from src.jin10_news import (
     FlashNewsItem,
     _format_jin10_item,
+    classify_flash_evidence,
     filter_and_match_flashes,
+    resolve_causal_news_window,
 )
 from src.models import BJT
 
@@ -119,6 +121,8 @@ class CommodityCloseTests(unittest.TestCase):
         ratios = compute_cross_variety_ratios(klines)
         names = [r.name for r in ratios]
         self.assertEqual(names, ["金银比", "铜金比", "螺矿比", "卷螺差", "油粕比"])
+        self.assertIn("实盘腿部拆解", ratios[0].interpretation)
+        self.assertNotIn("避险", ratios[0].interpretation)
 
         now_bjt = datetime(2026, 12, 11, 15, 30, tzinfo=BJT)
         flashes = [
@@ -201,6 +205,62 @@ class CommodityCloseTests(unittest.TestCase):
         self.assertIn("2026-12-11", build_commodity_subject(report))
         self.assertIn("原油", render_commodity_markdown(report))
         self.assertIn("<!DOCTYPE html>", render_commodity_html(report))
+
+    def test_causal_window_and_noise_convergence(self) -> None:
+        # 1) Weekend run for Friday market_date caps window_end and domestic_cutoff
+        sun_now = datetime(2026, 12, 13, 2, 0, tzinfo=BJT)
+        w_start, w_end, dom_cut, eff_h = resolve_causal_news_window("2026-12-11", sun_now, None)
+        self.assertEqual(eff_h, 25)
+        self.assertEqual(dom_cut, datetime(2026, 12, 11, 16, 15, tzinfo=BJT))
+        self.assertEqual(w_end, datetime(2026, 12, 12, 6, 0, tzinfo=BJT))
+        self.assertEqual(w_start, datetime(2026, 12, 10, 15, 15, tzinfo=BJT))
+
+        # 2) Monday close automatically expands lookback to 73h
+        mon_now = datetime(2026, 12, 14, 16, 0, tzinfo=BJT)
+        _, _, _, mon_h = resolve_causal_news_window("2026-12-14", mon_now, None)
+        self.assertEqual(mon_h, 73)
+
+        # 3) Noise filtering, broker-opinion quarantine, and post-close temporal barrier
+        t_day = datetime(2026, 12, 11, 15, 20, tzinfo=BJT)
+        t_night = datetime(2026, 12, 11, 23, 30, tzinfo=BJT)
+        raw = [
+            FlashNewsItem("n1", t_day, "国内交易所/部委官方定向", "上期所公告瓦楞原纸期货首批可交割商品 - 东方财富网", True, source_tier="官方/交易所"),
+            FlashNewsItem("n2", t_day, "国内交易所/部委官方定向", "建发股份为建发仓储申请瓦楞原纸交割库出具2亿元担保函 - 凤凰网", True, source_tier="官方/交易所"),
+            FlashNewsItem("n3", t_day, "国内交易所/部委官方定向", "看着这片金黄，1.4 万亿斤粮食产量连续三年丰收 - 手机新浪网", True, source_tier="官方/交易所"),
+            FlashNewsItem("n4", t_day, "新浪财经期货滚动", "上期所原油期货夜盘收跌2.1%_7x24快讯_新浪财经 - 手机新浪网", False, source_tier="财经权威"),
+            FlashNewsItem("n5", t_day, "国内交易所/部委官方定向", "20261211郑商所白糖期货持仓数据 - 泛糖科技", True, source_tier="官方/交易所"),
+            FlashNewsItem("f1", t_day, "上期所", "上期所：本周电解铝库存增加6481吨", True, source_tier="官方/交易所"),
+            FlashNewsItem("o1", t_day, "金十数据", "机构研报预计明年电解铝供需由紧转松", False, source_tier="财经快讯"),
+            FlashNewsItem("c1", t_night, "金十数据", "CFTC显示COMEX白银投机净空头增加2169手", False, source_tier="财经快讯"),
+            FlashNewsItem("g1", t_night, "EIA Press Releases", "WTI原油受停火协议冲击破位下跌", True, source_tier="国际官方"),
+        ]
+        cfg = {
+            "promo_block_keywords": [],
+            "varieties": [
+                {"symbol": "AL0", "name": "沪铝", "sector": "有色金属", "keywords": ["电解铝", "沪铝"]},
+                {"symbol": "SC0", "name": "原油", "sector": "能源与航运", "keywords": ["原油", "WTI"]},
+                {"symbol": "AG0", "name": "沪银", "sector": "贵金属", "keywords": ["白银", "COMEX白银"]},
+                {"symbol": "SR0", "name": "白糖", "sector": "农产品与软商品", "keywords": ["白糖"]},
+            ],
+            "global_varieties": [
+                {"symbol": "CL=F", "name": "WTI 原油", "sector": "海外基准·能源", "keywords": ["WTI", "原油"]},
+                {"symbol": "SI=F", "name": "COMEX 白银", "sector": "海外基准·金属", "keywords": ["COMEX白银", "白银"]},
+            ],
+        }
+        kept, by_sym = filter_and_match_flashes(raw, cfg, domestic_cutoff_bjt=dom_cut)
+        kept_ids = {x.news_id for x in kept}
+        # All 5 noisy items must be rejected
+        for bad_id in ("n1", "n2", "n3", "n4", "n5"):
+            self.assertNotIn(bad_id, kept_ids)
+        # Hard fact f1 matches AL0; broker forecast o1 is excluded from AL0 causal bucket
+        self.assertEqual([x.news_id for x in by_sym["AL0"]], ["f1"])
+        self.assertEqual(classify_flash_evidence("机构研报预计明年电解铝供需由紧转松"), "机构观点/远期预期")
+        self.assertEqual(classify_flash_evidence("CFTC显示COMEX白银投机净空头增加2169手"), "滞后持仓数据")
+        # Post-close night items g1 & c1 MUST NOT leak into domestic SC0 / AG0, only global CL=F / SI=F
+        self.assertEqual(by_sym["SC0"], [])
+        self.assertEqual(by_sym["AG0"], [])
+        self.assertEqual([x.news_id for x in by_sym["CL=F"]], ["g1"])
+        self.assertEqual(by_sym["CL=F"][0].session_scope, "外盘夜盘(国内15:00已收盘)")
 
 
 if __name__ == "__main__":

@@ -32,8 +32,8 @@
     {"symbol": "NG=F", "name": "美国天然气", "exchange": "NYMEX", "sector": "海外基准·能源", "domestic_map": "—", "keywords": ["天然气", "LNG", "natural gas", "EIA"]},
     {"symbol": "GC=F", "name": "COMEX 黄金", "exchange": "COMEX", "sector": "海外基准·金属", "domestic_map": "AU0", "keywords": ["黄金", "gold", "COMEX黄金", "SPDR"]},
     {"symbol": "SI=F", "name": "COMEX 白银", "exchange": "COMEX", "sector": "海外基准·金属", "domestic_map": "AG0", "keywords": ["白银", "silver", "COMEX白银"]},
-    {"symbol": "HG=F", "name": "COMEX 铜", "exchange": "COMEX", "sector": "海外基准·金属", "domestic_map": "CU0", "keywords": ["铜", "copper", "LME", "智利", "秘鲁"]},
-    {"symbol": "ZS=F", "name": "CBOT 大豆", "exchange": "CBOT", "sector": "海外基准·农产品", "domestic_map": "M0/Y0", "keywords": ["大豆", "soybean", "USDA", "WASDE", "巴西"]},
+    {"symbol": "HG=F", "name": "COMEX 铜", "exchange": "COMEX", "sector": "海外基准·金属", "domestic_map": "CU0", "keywords": ["COMEX铜", "LME铜", "伦铜", "copper", "智利铜", "秘鲁铜"]},
+    {"symbol": "ZS=F", "name": "CBOT 大豆", "exchange": "CBOT", "sector": "海外基准·农产品", "domestic_map": "M0/Y0", "keywords": ["CBOT大豆", "美豆", "soybean", "USDA", "WASDE", "巴西大豆", "阿根廷大豆"]},
     {"symbol": "ZC=F", "name": "CBOT 玉米", "exchange": "CBOT", "sector": "海外基准·农产品", "domestic_map": "C0", "keywords": ["玉米", "corn", "USDA"]},
     {"symbol": "SB=F", "name": "ICE 原糖", "exchange": "ICE", "sector": "海外基准·农产品", "domestic_map": "SR0", "keywords": ["原糖", "sugar", "ISO", "UNICA", "巴西糖"]},
     {"symbol": "CT=F", "name": "ICE 棉花", "exchange": "ICE", "sector": "海外基准·农产品", "domestic_map": "CF0", "keywords": ["棉花", "cotton", "USDA"]}
@@ -50,7 +50,7 @@
         "enabled": true,
         "name": "国内交易所/部委官方定向",
         "source_tier": "官方/交易所",
-        "url": "https://news.google.com/rss/search?q=(%E4%B8%8A%E6%9C%9F%E6%89%80+OR+%E5%A4%A7%E5%95%86%E6%89%80+OR+%E9%83%91%E5%95%86%E6%89%80+OR+%E5%B9%BF%E6%9C%9F%E6%89%80+OR+%E4%B8%8A%E6%9C%9F%E8%83%BD%E6%BA%90+OR+%E5%8F%91%E6%94%B9%E5%A7%94+OR+%E5%86%9C%E4%B8%9A%E5%86%9C%E6%9D%91%E9%83%A8+OR+%E4%B8%AD%E9%92%A2%E5%8D%8F+OR+%E5%9B%BD%E5%AE%B6%E7%BB%9F%E8%AE%A1%E5%B1%80)+(%E6%9C%9F%E8%B4%A7+OR+%E5%BA%93%E5%AD%98+OR+%E4%BA%A7%E9%87%8F+OR+%E4%BF%9D%E8%AF%81%E9%87%91+OR+%E7%B2%97%E9%92%A2+OR+%E7%94%9F%E7%8C%AA+OR+%E7%85%A4%E7%82%AD+OR+%E8%83%BD%E6%BA%90)+when:1d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"
+        "url": "https://news.google.com/rss/search?q=(%E4%B8%8A%E6%9C%9F%E6%89%80+OR+%E5%A4%A7%E5%95%86%E6%89%80+OR+%E9%83%91%E5%95%86%E6%89%80+OR+%E5%B9%BF%E6%9C%9F%E6%89%80+OR+%E4%B8%8A%E6%9C%9F%E8%83%BD%E6%BA%90+OR+%E5%8F%91%E6%94%B9%E5%A7%94+OR+%E5%86%9C%E4%B8%9A%E5%86%9C%E6%9D%91%E9%83%A8+OR+%E4%B8%AD%E9%92%A2%E5%8D%8F+OR+%E5%9B%BD%E5%AE%B6%E7%BB%9F%E8%AE%A1%E5%B1%80)+(%E5%BA%93%E5%AD%98+OR+%E4%BB%93%E5%8D%95+OR+%E4%BA%A7%E9%87%8F+OR+%E4%BF%9D%E8%AF%81%E9%87%91+OR+%E7%B2%97%E9%92%A2+OR+%E7%94%9F%E7%8C%AA+OR+%E7%85%A4%E7%82%AD+OR+%E5%8E%9F%E6%B2%B9)+-%E8%82%A1%E4%BB%BD+-%E6%8B%85%E4%BF%9D+-%E8%91%A3%E4%BA%8B%E4%BC%9A+-%E7%93%A6%E6%A5%9E%E5%8E%9F%E7%BA%B8+when:1d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"
       },
       {
         "enabled": true,
@@ -66,9 +66,9 @@
       },
       {
         "enabled": true,
-        "name": "国际大宗官方聚合 (EIA/OPEC/USDA/LME)",
-        "source_tier": "国际官方",
-        "url": "https://news.google.com/rss/search?q=(EIA+OR+OPEC+OR+USDA+OR+WASDE+OR+LME+OR+COMEX)+(oil+OR+copper+OR+gold+OR+soybeans+OR+inventory+OR+output+OR+strike)+when:1d&hl=en-US&gl=US&ceid=US:en"
+        "name": "国际大宗权威聚合 (EIA/OPEC/USDA/LME)",
+        "source_tier": "行业权威",
+        "url": "https://news.google.com/rss/search?q=(EIA+OR+OPEC+OR+USDA+OR+WASDE+OR+LME+OR+COMEX)+(crude+OR+copper+OR+gold+OR+soybeans)+(inventory+OR+stocks+OR+output+OR+exports+OR+cut)+when:1d&hl=en-US&gl=US&ceid=US:en"
       },
       {
         "enabled": true,
@@ -116,16 +116,16 @@
     {"symbol": "PX0", "name": "对二甲苯", "exchange": "CZCE", "sector": "化工与橡胶", "keywords": ["对二甲苯", "PX", "芳烃", "石脑油"]},
     {"symbol": "MA0", "name": "甲醇", "exchange": "CZCE", "sector": "化工与橡胶", "keywords": ["甲醇", "伊朗甲醇", "煤制甲醇", "MTO", "烯烃"]},
     {"symbol": "SA0", "name": "纯碱", "exchange": "CZCE", "sector": "化工与橡胶", "keywords": ["纯碱", "重碱", "轻碱", "碱厂", "光伏玻璃"]},
-    {"symbol": "FG0", "name": "玻璃", "exchange": "CZCE", "sector": "化工与橡胶", "keywords": ["玻璃", "浮法玻璃", "沙河玻璃", "冷修", "产线"]},
+    {"symbol": "FG0", "name": "玻璃", "exchange": "CZCE", "sector": "化工与橡胶", "keywords": ["玻璃", "浮法玻璃", "沙河玻璃", "玻璃冷修", "玻璃产线"]},
     {"symbol": "V0", "name": "PVC", "exchange": "DCE", "sector": "化工与橡胶", "keywords": ["PVC", "电石", "聚氯乙烯"]},
     {"symbol": "EG0", "name": "乙二醇", "exchange": "DCE", "sector": "化工与橡胶", "keywords": ["乙二醇", "MEG", "华东港口乙二醇"]},
     {"symbol": "PP0", "name": "聚丙烯", "exchange": "DCE", "sector": "化工与橡胶", "keywords": ["聚丙烯", "PP", "PDH"]},
     {"symbol": "L0", "name": "塑料", "exchange": "DCE", "sector": "化工与橡胶", "keywords": ["聚乙烯", "塑料", "LLDPE", "农膜"]},
     {"symbol": "RU0", "name": "天然橡胶", "exchange": "SHFE", "sector": "化工与橡胶", "keywords": ["橡胶", "天胶", "沪胶", "泰国胶", "轮胎", "割胶"]},
     {"symbol": "BR0", "name": "合成橡胶", "exchange": "SHFE", "sector": "化工与橡胶", "keywords": ["丁二烯", "合成橡胶", "顺丁橡胶", "BR"]},
-    {"symbol": "UR0", "name": "尿素", "exchange": "CZCE", "sector": "化工与橡胶", "keywords": ["尿素", "化肥", "印标", "复合肥", "春耕", "法检"]},
+    {"symbol": "UR0", "name": "尿素", "exchange": "CZCE", "sector": "化工与橡胶", "keywords": ["尿素", "尿素印标", "尿素出口", "尿素日产", "尿素法检"]},
 
-    {"symbol": "RB0", "name": "螺纹钢", "exchange": "SHFE", "sector": "黑色金属", "keywords": ["螺纹钢", "螺纹", "钢材", "粗钢", "钢厂", "高炉", "电炉", "钢坯", "建材", "地产"]},
+    {"symbol": "RB0", "name": "螺纹钢", "exchange": "SHFE", "sector": "黑色金属", "keywords": ["螺纹钢", "螺纹", "粗钢", "钢厂", "高炉", "电炉", "钢坯", "建材成交"]},
     {"symbol": "HC0", "name": "热卷", "exchange": "SHFE", "sector": "黑色金属", "keywords": ["热卷", "热轧", "板材", "钢材出口", "制造业钢材"]},
     {"symbol": "I0", "name": "铁矿石", "exchange": "DCE", "sector": "黑色金属", "keywords": ["铁矿石", "铁矿", "淡水河谷", "力拓", "必和必拓", "港口库存", "疏港量", "澳巴发运", "铁水"]},
     {"symbol": "JM0", "name": "焦煤", "exchange": "DCE", "sector": "黑色金属", "keywords": ["焦煤", "炼焦煤", "蒙煤", "甘其毛都", "煤矿安监", "澳煤"]},
@@ -135,11 +135,11 @@
 
     {"symbol": "M0", "name": "豆粕", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["豆粕", "大豆", "美豆", "CBOT大豆", "巴西大豆", "阿根廷大豆", "USDA", "压榨", "油厂"]},
     {"symbol": "RM0", "name": "菜粕", "exchange": "CZCE", "sector": "农产品与软商品", "keywords": ["菜粕", "菜籽", "加菜籽", "水产饲料"]},
-    {"symbol": "Y0", "name": "豆油", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["豆油", "美豆油", "生柴", "油脂"]},
-    {"symbol": "P0", "name": "棕榈油", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["棕榈油", "MPOB", "马棕", "印尼棕榈油", "B40", "B50", "出口关税", "油脂"]},
+    {"symbol": "Y0", "name": "豆油", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["豆油", "美豆油", "生柴掺混"]},
+    {"symbol": "P0", "name": "棕榈油", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["棕榈油", "MPOB", "马棕", "印尼棕榈油", "B40", "B50"]},
     {"symbol": "OI0", "name": "菜油", "exchange": "CZCE", "sector": "农产品与软商品", "keywords": ["菜油", "菜籽油", "菜籽进口"]},
-    {"symbol": "C0", "name": "玉米", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["玉米", "深加工", "中储粮", "谷物"]},
-    {"symbol": "LH0", "name": "生猪", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["生猪", "猪价", "猪肉", "能繁母猪", "出栏", "二次育肥", "牧原"]},
+    {"symbol": "C0", "name": "玉米", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["玉米", "玉米深加工", "中储粮玉米"]},
+    {"symbol": "LH0", "name": "生猪", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["生猪", "猪价", "猪肉收储", "能繁母猪", "生猪出栏", "二次育肥"]},
     {"symbol": "JD0", "name": "鸡蛋", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["鸡蛋", "蛋价", "蛋鸡", "淘汰鸡"]},
     {"symbol": "AP0", "name": "苹果", "exchange": "CZCE", "sector": "农产品与软商品", "keywords": ["苹果", "冷库苹果", "果农", "客商"]},
     {"symbol": "SR0", "name": "白糖", "exchange": "CZCE", "sector": "农产品与软商品", "keywords": ["白糖", "原糖", "食糖", "巴西糖", "UNICA", "印度糖", "广西糖", "ISO"]},
