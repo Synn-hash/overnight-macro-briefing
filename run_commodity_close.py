@@ -16,6 +16,7 @@ from src.commodity_formatter import (
 )
 from src.commodity_market import (
     compute_cross_variety_ratios,
+    detect_daily_anomalies,
     fetch_domestic_technicals,
     fetch_global_commodity_technicals,
     fetch_macro_anchors,
@@ -26,6 +27,7 @@ from src.jin10_news import (
     fetch_eastmoney_commodity_flashes,
     fetch_jin10_flashes,
     fetch_official_and_authoritative_news,
+    fetch_targeted_anomaly_drivers,
     filter_and_match_flashes,
     resolve_causal_news_window,
 )
@@ -142,8 +144,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     global_varieties, global_errors = fetch_global_commodity_technicals(config)
     macro_anchors = fetch_macro_anchors(config)
+    anomalies = detect_daily_anomalies(varieties, global_varieties)
     print(
-        f"  - 获取海外商品 {len(global_varieties)} 项、宏观锚定 {len(macro_anchors)} 项"
+        f"  - 获取海外商品 {len(global_varieties)} 项、宏观锚定 {len(macro_anchors)} 项 | 识别当日显著异动品种 {len(anomalies)} 个"
     )
     if global_errors:
         print(f"  - 海外局部告警: {global_errors[:3]}")
@@ -152,7 +155,13 @@ def main(argv: list[str] | None = None) -> int:
         resolve_causal_news_window(market_date, now_bjt, explicit_hours)
     )
     print(
-        f"[3/5] 采集交易时段对齐的多源信息流（{window_start_bjt.strftime('%m-%d %H:%M')} ～ {window_end_bjt.strftime('%m-%d %H:%M')} BJT｜内盘因果截止 {domestic_cutoff_bjt.strftime('%m-%d %H:%M')}）..."
+        f"[3/5] 针对当日 {len(anomalies)} 个异动品种定向追索边际驱动与官方信息流（{window_start_bjt.strftime('%m-%d %H:%M')} ～ {window_end_bjt.strftime('%m-%d %H:%M')} BJT）..."
+    )
+    targeted_items, targeted_status = fetch_targeted_anomaly_drivers(
+        anomalies=anomalies,
+        window_start_bjt=window_start_bjt,
+        window_end_bjt=window_end_bjt,
+        timeout=int(config.get("request_timeout_seconds", 15)),
     )
     official_items, official_notes = fetch_official_and_authoritative_news(
         config=config,
@@ -172,13 +181,14 @@ def main(argv: list[str] | None = None) -> int:
         max_pages=int(config.get("eastmoney_max_pages", 2)),
         timeout=int(config.get("request_timeout_seconds", 15)),
     )
+    print(f"  - 异动定向归因检索: {targeted_status}")
     for note in official_notes:
         print(f"  - {note}")
     print(f"  - 金十数据: {jin10_status}")
     print(f"  - 东方财富商品快讯: {em_status}")
 
     flashes, flashes_by_symbol = filter_and_match_flashes(
-        official_items + jin10_items + em_items,
+        targeted_items + official_items + jin10_items + em_items,
         config,
         domestic_cutoff_bjt=domestic_cutoff_bjt,
     )
@@ -198,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     if market_errors or global_errors:
         source_notes.append(f"行情局部异常：{'; '.join((market_errors + global_errors)[:3])}")
 
-    print("[4/5] 生成国内外大宗商品盘后复盘日报...")
+    print("[4/5] 生成每日商品异动与驱动复盘日报...")
     report = summarize_commodity_close(
         generated_at=now_utc,
         market_date=market_date,
@@ -211,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         source_notes=source_notes,
         global_varieties=global_varieties,
         cross_ratios=cross_ratios,
+        anomalies=anomalies,
         use_llm=use_llm,
         model_override=args.model,
     )

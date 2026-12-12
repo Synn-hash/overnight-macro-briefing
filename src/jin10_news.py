@@ -7,6 +7,7 @@ import re
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -44,14 +45,24 @@ ASCII_BOUNDARY_CACHE: dict[str, re.Pattern[str]] = {}
 SYSTEMIC_MACRO_KEYWORDS = (
     "美联储",
     "鲍威尔",
+    "加息",
     "非农",
     "央行",
     "降准",
     "降息",
     "LPR",
+    "美元",
     "关税",
     "出口退税",
     "制裁",
+    "停火",
+    "和谈",
+    "中东",
+    "伊朗",
+    "以色列",
+    "俄乌",
+    "霍尔木兹",
+    "红海",
     "OPEC",
     "EIA",
     "IEA",
@@ -123,6 +134,14 @@ PROPAGANDA_AND_WRAP_NOISE_PATTERNS = (
     "国内期市开盘",
     "期货夜盘开盘",
     "早盘开盘",
+    "盘中快讯",
+    "抄底良机",
+    "专家揭晓",
+    "金市直播",
+    "庄家",
+    "洗盘",
+    "Silver Knights",
+    "Silver Grads",
     "economic data due",
     "among data due",
     "Reframes Oil Supply Investment",
@@ -188,6 +207,10 @@ HARD_FACT_PATTERNS = (
     "封航",
     "改道",
     "停火",
+    "和谈",
+    "缓和",
+    "加息",
+    "降息",
     "袭击",
     "制裁",
     "关税",
@@ -208,6 +231,12 @@ HARD_FACT_PATTERNS = (
     "中钢协",
     "统计局",
     "海关",
+    "ceasefire",
+    "de-escalation",
+    "deescalation",
+    "curb Iran war",
+    "rate increase",
+    "Fed outlook",
 )
 
 
@@ -222,6 +251,7 @@ class FlashNewsItem:
     evidence_type: str = "常规行业资讯"  # "硬事实催化" | "常规行业资讯" | "滞后持仓数据" | "机构观点/远期预期"
     session_scope: str = "国内及全球有效窗口"  # "国内及全球有效窗口" | "外盘夜盘(国内15:00已收盘)"
     url: str = ""
+    hint_symbols: list[str] = field(default_factory=list)
     matched_symbols: list[str] = field(default_factory=list)
     matched_sectors: list[str] = field(default_factory=list)
 
@@ -262,8 +292,9 @@ def resolve_causal_news_window(
     if explicit_hours is not None and explicit_hours > 0:
         eff_hours = explicit_hours
     else:
-        # Monday close covers Friday 15:15 -> Monday 16:15 (73h, incl. Friday night session & weekend shocks)
-        eff_hours = 73 if m_dt.weekday() == 0 else 25
+        # 36h Tue-Fri (captures T-1 04:15 BJT US session/FOMC close that feeds into China's night/day open + full T session);
+        # 84h Monday (captures Friday early-morning US close + Friday night session + weekend events + Monday close).
+        eff_hours = 84 if m_dt.weekday() == 0 else 36
 
     window_end_bjt = min(now_bjt, global_cutoff_bjt)
     domestic_anchor_end = min(now_bjt, domestic_cutoff_bjt)
@@ -571,6 +602,7 @@ TIER_PRIORITY = {
     "官方/交易所": 0,
     "官方/数据直报": 0,
     "国际官方": 1,
+    "异动定向归因": 1,
     "行业权威": 2,
     "财经权威": 3,
     "财经快讯": 4,
@@ -621,6 +653,105 @@ def classify_flash_evidence(content: str) -> str:
     if any(_keyword_in_text(pat, content) for pat in HARD_FACT_PATTERNS):
         return "硬事实催化"
     return "常规行业资讯"
+
+
+def fetch_targeted_anomaly_drivers(
+    *,
+    anomalies: list[Any],
+    window_start_bjt: datetime,
+    window_end_bjt: datetime,
+    timeout: int = 12,
+) -> tuple[list[FlashNewsItem], str]:
+    """Dynamically query causal price-attribution news specifically for today's anomalous varieties/chains."""
+    if not anomalies:
+        return [], "跳过（无异动品种）"
+
+    now_bjt = datetime.now(BJT)
+    span_hours = max(
+        24,
+        int(round((max(now_bjt, window_end_bjt) - window_start_bjt).total_seconds() / 3600)) + 2,
+    )
+    days = max(1, (span_hours + 23) // 24)
+
+    OIL_CHAIN = {"CL=F", "BZ=F", "SC0", "FU0", "LU0", "PX0", "TA0", "EG0"}
+    BULLION_CHAIN = {"AU0", "AG0", "GC=F", "SI=F"}
+
+    tasks: list[tuple[str, str, list[str]]] = []
+    oil_anom = [v for v in anomalies if v.symbol in OIL_CHAIN]
+    if oil_anom:
+        avg_oil = sum(v.chg_1d_pct for v in oil_anom) / len(oil_anom)
+        en_dir = "fall OR falls OR drop OR plunge OR slide" if avg_oil < 0 else "rally OR rises OR surge OR jump"
+        cn_dir = "大跌 OR 重挫 OR 下跌 OR 跳水" if avg_oil < 0 else "大涨 OR 走强 OR 飙升"
+        oil_syms = [v.symbol for v in oil_anom]
+        q_en = urllib.parse.quote(f'("oil prices" OR "crude oil" OR "Oil falls" OR "Oil price" OR Brent OR WTI) ({en_dir}) when:{days}d')
+        q_cn = urllib.parse.quote(f'(原油 OR 国际油价 OR SC原油) ({cn_dir}) (停火 OR 中东 OR 伊朗 OR 欧佩克 OR 库存 OR 制裁) when:{days}d')
+        tasks.append(("原油链异动归因(EN)", f"https://news.google.com/rss/search?q={q_en}&hl=en-US&gl=US&ceid=US:en", oil_syms))
+        tasks.append(("原油链异动归因(CN)", f"https://news.google.com/rss/search?q={q_cn}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans", oil_syms))
+
+    bull_anom = [v for v in anomalies if v.symbol in BULLION_CHAIN]
+    if bull_anom:
+        avg_bull = sum(v.chg_1d_pct for v in bull_anom) / len(bull_anom)
+        en_dir = "fall OR drop OR plunge OR slide" if avg_bull < 0 else "rally OR surge OR jump OR record"
+        cn_dir = "大跌 OR 暴跌 OR 跳水 OR 重挫" if avg_bull < 0 else "大涨 OR 走强 OR 突破"
+        bull_syms = [v.symbol for v in bull_anom]
+        q_en = urllib.parse.quote(f'("gold prices" OR "silver prices" OR "Spot gold" OR "Gold set for" OR bullion) ({en_dir}) -Knights -NHL -Grads when:{days}d')
+        q_cn = urllib.parse.quote(f'(黄金 OR 白银 OR 沪银 OR 沪金) ({cn_dir}) (美联储 OR 加息 OR 降息 OR 美元 OR 停火) -直播 -抄底 when:{days}d')
+        tasks.append(("贵金属异动归因(EN)", f"https://news.google.com/rss/search?q={q_en}&hl=en-US&gl=US&ceid=US:en", bull_syms))
+        tasks.append(("贵金属异动归因(CN)", f"https://news.google.com/rss/search?q={q_cn}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans", bull_syms))
+
+    other_anom = [
+        v for v in anomalies if v.symbol not in OIL_CHAIN and v.symbol not in BULLION_CHAIN
+    ]
+    seen_names: set[str] = set()
+    for v in other_anom:
+        if len(tasks) >= 8:
+            break
+        clean_name = v.name.replace("COMEX ", "").replace("CBOT ", "").replace("ICE ", "").strip()
+        if clean_name in seen_names:
+            continue
+        seen_names.add(clean_name)
+        cn_dir = "大涨 OR 走强 OR 上涨" if v.chg_1d_pct > 0 else "大跌 OR 走弱 OR 下跌"
+        q_v = urllib.parse.quote(f'("{clean_name}") ({cn_dir} OR 库存 OR 运价 OR 停产 OR 减产 OR 检修 OR 关税) -股份 -龙虎榜 when:{days}d')
+        tasks.append((f"{clean_name}异动归因", f"https://news.google.com/rss/search?q={q_v}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans", [v.symbol]))
+
+    def _run_one(label: str, url: str, syms: list[str]) -> list[FlashNewsItem]:
+        xml_text = http_get_text(url, timeout=timeout, retries=1)
+        parsed = parse_rss_items(
+            xml_text, category="anomaly_driver", source_name=label, is_official=False
+        )
+        out: list[FlashNewsItem] = []
+        for it in parsed[:18]:
+            dt_bjt = it.published_at.astimezone(BJT)
+            if dt_bjt < window_start_bjt or dt_bjt > window_end_bjt:
+                continue
+            title_clean = _clean_portal_title(it.title.strip())
+            if len(title_clean) < 10:
+                continue
+            out.append(
+                FlashNewsItem(
+                    news_id=f"anom_{it.item_id}",
+                    time_bjt=dt_bjt,
+                    source=it.source_name,
+                    source_tier="异动定向归因",
+                    content=title_clean[:280],
+                    url=it.url,
+                    important=True,
+                    hint_symbols=list(syms),
+                )
+            )
+        return out
+
+    collected: list[FlashNewsItem] = []
+    ok_q = 0
+    with ThreadPoolExecutor(max_workers=min(6, max(1, len(tasks)))) as pool:
+        futs = [pool.submit(_run_one, lbl, u, s) for lbl, u, s in tasks]
+        for fut in as_completed(futs):
+            try:
+                collected.extend(fut.result())
+                ok_q += 1
+            except Exception:
+                continue
+    return collected, f"OK（定向检索 {ok_q}/{len(tasks)} 组异动主题，命中 {len(collected)} 条候选归因）"
 
 
 def filter_and_match_flashes(
@@ -683,7 +814,9 @@ def filter_and_match_flashes(
             # Temporal causality barrier: events occurring AFTER domestic close cannot explain domestic daytime close
             if after_domestic_close and v["symbol"] in domestic_sym_set:
                 continue
-            if any(_keyword_in_text(kw, item.content) for kw in v.get("keywords", [])):
+            if v["symbol"] in item.hint_symbols or any(
+                _keyword_in_text(kw, item.content) for kw in v.get("keywords", [])
+            ):
                 matched_syms.append(v["symbol"])
                 if v["sector"] not in matched_secs:
                     matched_secs.append(v["sector"])
@@ -711,8 +844,14 @@ def filter_and_match_flashes(
             # Only attach direct hard facts or industry news to per-symbol causal bucket; skip sell-side forecasts
             if item.evidence_type == "机构观点/远期预期":
                 continue
-            if len(by_symbol[sym]) < 4:
-                by_symbol[sym].append(item)
+            bucket = by_symbol[sym]
+            if len(bucket) >= 7:
+                continue
+            # Ensure multi-source diversity: prevent any single RSS feed from taking all slots
+            same_src_cnt = sum(1 for x in bucket if x.source == item.source)
+            if same_src_cnt >= 3:
+                continue
+            bucket.append(item)
 
     kept.sort(
         key=lambda x: (

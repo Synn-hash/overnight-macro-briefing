@@ -27,11 +27,11 @@
     {"symbol": "HG=F", "name": "COMEX 铜"}
   ],
   "global_varieties": [
-    {"symbol": "CL=F", "name": "WTI 原油", "exchange": "NYMEX", "sector": "海外基准·能源", "domestic_map": "SC0", "keywords": ["WTI", "原油", "EIA", "OPEC", "油价"]},
-    {"symbol": "BZ=F", "name": "Brent 原油", "exchange": "ICE", "sector": "海外基准·能源", "domestic_map": "SC0", "keywords": ["布伦特", "Brent", "原油", "OPEC"]},
+    {"symbol": "CL=F", "name": "WTI 原油", "exchange": "NYMEX", "sector": "海外基准·能源", "domestic_map": "SC0", "keywords": ["WTI", "原油", "EIA", "OPEC", "油价", "中东", "伊朗", "霍尔木兹", "停火", "油轮", "crude oil", "oil price", "oil prices"]},
+    {"symbol": "BZ=F", "name": "Brent 原油", "exchange": "ICE", "sector": "海外基准·能源", "domestic_map": "SC0", "keywords": ["布伦特", "Brent", "原油", "OPEC", "中东", "伊朗", "霍尔木兹", "停火", "crude oil", "oil prices"]},
     {"symbol": "NG=F", "name": "美国天然气", "exchange": "NYMEX", "sector": "海外基准·能源", "domestic_map": "—", "keywords": ["天然气", "LNG", "natural gas", "EIA"]},
-    {"symbol": "GC=F", "name": "COMEX 黄金", "exchange": "COMEX", "sector": "海外基准·金属", "domestic_map": "AU0", "keywords": ["黄金", "gold", "COMEX黄金", "SPDR"]},
-    {"symbol": "SI=F", "name": "COMEX 白银", "exchange": "COMEX", "sector": "海外基准·金属", "domestic_map": "AG0", "keywords": ["白银", "silver", "COMEX白银"]},
+    {"symbol": "GC=F", "name": "COMEX 黄金", "exchange": "COMEX", "sector": "海外基准·金属", "domestic_map": "AU0", "keywords": ["黄金", "gold price", "gold prices", "spot gold", "bullion", "COMEX黄金", "SPDR"]},
+    {"symbol": "SI=F", "name": "COMEX 白银", "exchange": "COMEX", "sector": "海外基准·金属", "domestic_map": "AG0", "keywords": ["白银", "silver price", "silver prices", "spot silver", "COMEX白银"]},
     {"symbol": "HG=F", "name": "COMEX 铜", "exchange": "COMEX", "sector": "海外基准·金属", "domestic_map": "CU0", "keywords": ["COMEX铜", "LME铜", "伦铜", "copper", "智利铜", "秘鲁铜"]},
     {"symbol": "ZS=F", "name": "CBOT 大豆", "exchange": "CBOT", "sector": "海外基准·农产品", "domestic_map": "M0/Y0", "keywords": ["CBOT大豆", "美豆", "soybean", "USDA", "WASDE", "巴西大豆", "阿根廷大豆"]},
     {"symbol": "ZC=F", "name": "CBOT 玉米", "exchange": "CBOT", "sector": "海外基准·农产品", "domestic_map": "C0", "keywords": ["玉米", "corn", "USDA"]},
@@ -107,7 +107,7 @@
     {"symbol": "LC0", "name": "碳酸锂", "exchange": "GFEX", "sector": "新能源金属", "keywords": ["碳酸锂", "锂矿", "锂辉石", "锂云母", "锂盐", "电池级碳酸锂"]},
     {"symbol": "SI0", "name": "工业硅", "exchange": "GFEX", "sector": "新能源金属", "keywords": ["工业硅", "多晶硅", "有机硅", "光伏硅料"]},
 
-    {"symbol": "SC0", "name": "原油", "exchange": "INE", "sector": "能源与航运", "keywords": ["原油", "油价", "WTI", "布伦特", "OPEC", "欧佩克", "EIA", "API原油", "炼厂", "石油"]},
+    {"symbol": "SC0", "name": "原油", "exchange": "INE", "sector": "能源与航运", "keywords": ["原油", "油价", "WTI", "布伦特", "OPEC", "欧佩克", "EIA", "API原油", "炼厂", "石油", "霍尔木兹", "沙特原油", "伊朗原油"]},
     {"symbol": "FU0", "name": "燃油", "exchange": "SHFE", "sector": "能源与航运", "keywords": ["燃料油", "燃油", "高硫燃油", "船用油"]},
     {"symbol": "LU0", "name": "低硫燃油", "exchange": "INE", "sector": "能源与航运", "keywords": ["低硫燃料油", "低硫燃油", "保税船燃"]},
     {"symbol": "EC0", "name": "集运欧线", "exchange": "INE", "sector": "能源与航运", "keywords": ["集运", "欧线", "红海", "苏伊士", "胡塞", "运价", "SCFI", "马士基", "船运"]},

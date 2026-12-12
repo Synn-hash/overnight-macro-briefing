@@ -102,6 +102,9 @@ class VarietyTechnicals:
     regime_tag: str = "常规波动"
     market: str = "domestic"  # "domestic" | "global"
     domestic_map: str = ""
+    prev_1d_pct: float = 0.0
+    anomaly_score: float = 0.0
+    anomaly_reason: str = ""
     matched_news: list[dict[str, Any]] = field(default_factory=list)
 
     def to_prompt_dict(self) -> dict[str, Any]:
@@ -114,6 +117,7 @@ class VarietyTechnicals:
             "trade_date": self.trade_date,
             "close": self.close,
             "chg_1d_pct": round(self.chg_1d_pct, 2),
+            "prev_1d_pct": round(self.prev_1d_pct, 2),
             "chg_5d_pct": round(self.chg_5d_pct, 2),
             "chg_20d_pct": round(self.chg_20d_pct, 2),
             "oi_chg_pct": round(self.oi_chg_pct, 2),
@@ -133,6 +137,7 @@ class VarietyTechnicals:
             "tech_grade": self.tech_grade,
             "support": self.support,
             "resistance": self.resistance,
+            "anomaly_reason": self.anomaly_reason,
         }
 
 
@@ -417,6 +422,9 @@ def compute_technicals(
     c = latest.close
     prev_ref = prev.settle if prev.settle > 0 else prev.close
     chg_1d = ((c - prev_ref) / prev_ref * 100.0) if prev_ref > 0 else 0.0
+    prev2 = recent[-3]
+    prev2_ref = prev2.settle if prev2.settle > 0 else prev2.close
+    prev_1d = ((prev.close - prev2_ref) / prev2_ref * 100.0) if prev2_ref > 0 else 0.0
     c5 = closes[-6] if len(closes) >= 6 else closes[0]
     c20 = closes[-21] if len(closes) >= 21 else closes[0]
     chg_5d = ((c - c5) / c5 * 100.0) if c5 > 0 else 0.0
@@ -598,7 +606,68 @@ def compute_technicals(
         regime_tag=regime_tag,
         market=meta.get("market", "domestic"),
         domestic_map=meta.get("domestic_map", ""),
+        prev_1d_pct=prev_1d,
     )
+
+
+def detect_daily_anomalies(
+    varieties: list[VarietyTechnicals],
+    global_varieties: list[VarietyTechnicals],
+    *,
+    max_items: int = 14,
+    min_items: int = 4,
+) -> list[VarietyTechnicals]:
+    """Filter ONLY varieties that experienced a meaningful daily anomaly (price shock, OI surge, or 20D breakout)."""
+    all_v = list(varieties) + list(global_varieties)
+    triggered: list[VarietyTechnicals] = []
+    scored_all: list[VarietyTechnicals] = []
+
+    for v in all_v:
+        abs_1d = abs(v.chg_1d_pct)
+        atr_thresh = max(1.6, 1.45 * v.atr14_pct) if v.atr14_pct > 0 else 2.0
+        is_price_shock = abs_1d >= 2.0 or abs_1d >= atr_thresh
+        is_oi_surge = (
+            v.market == "domestic" and abs(v.oi_chg_pct) >= 12.0 and abs_1d >= 1.0
+        )
+        is_key_breakout = (
+            v.breakout_signal in ("突破20日新高", "跌破20日新低") and abs_1d >= 1.3
+        )
+
+        reasons: list[str] = []
+        if abs_1d >= 4.0:
+            reasons.append("单日重挫" if v.chg_1d_pct < 0 else "单日暴涨")
+        elif is_price_shock:
+            reasons.append("显著下跌" if v.chg_1d_pct < 0 else "显著上涨")
+
+        if v.breakout_signal != "区间运行":
+            reasons.append(v.breakout_signal)
+
+        if v.market == "domestic":
+            if abs(v.oi_chg_pct) >= 18.0:
+                reasons.append(f"持仓巨变{v.oi_chg_pct:+.1f}%(含资金/换月)")
+            elif abs(v.oi_chg_pct) >= 6.0:
+                reasons.append(f"{v.oi_flow_tag}(仓{v.oi_chg_pct:+.1f}%)")
+            elif v.oi_flow_tag != "量仓平稳":
+                reasons.append(v.oi_flow_tag)
+        elif v.vol_ratio_20d >= 1.5:
+            reasons.append(f"放量{v.vol_ratio_20d:.1f}x")
+
+        v.anomaly_reason = " · ".join(reasons) if reasons else v.ma_alignment
+        v.anomaly_score = (
+            abs_1d * 3.5
+            + (min(abs(v.oi_chg_pct), 25.0) * 0.14 if v.market == "domestic" else 0.0)
+            + (4.0 if v.breakout_signal in ("突破20日新高", "跌破20日新低") else 0.0)
+            + (1.5 if v.vol_ratio_20d >= 1.5 else 0.0)
+        )
+        scored_all.append(v)
+        if is_price_shock or is_oi_surge or is_key_breakout:
+            triggered.append(v)
+
+    triggered.sort(key=lambda x: -x.anomaly_score)
+    if len(triggered) < min_items:
+        scored_all.sort(key=lambda x: -x.anomaly_score)
+        return scored_all[:min_items]
+    return triggered[:max_items]
 
 
 def _fetch_single_sina_kline(symbol: str, timeout: int = 12) -> list[OHLCVBar]:

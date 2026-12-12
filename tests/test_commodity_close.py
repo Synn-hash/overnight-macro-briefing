@@ -18,6 +18,7 @@ from src.commodity_market import (
     compute_cross_variety_ratios,
     compute_rsi14,
     compute_technicals,
+    detect_daily_anomalies,
     merge_completed_day_bar,
     parse_sina_hq_batch,
     parse_sina_kline_jsonp,
@@ -207,18 +208,18 @@ class CommodityCloseTests(unittest.TestCase):
         self.assertIn("<!DOCTYPE html>", render_commodity_html(report))
 
     def test_causal_window_and_noise_convergence(self) -> None:
-        # 1) Weekend run for Friday market_date caps window_end and domestic_cutoff
+        # 1) Weekend run for Friday market_date caps window_end and domestic_cutoff (36h covers T-1 US close)
         sun_now = datetime(2026, 12, 13, 2, 0, tzinfo=BJT)
         w_start, w_end, dom_cut, eff_h = resolve_causal_news_window("2026-12-11", sun_now, None)
-        self.assertEqual(eff_h, 25)
+        self.assertEqual(eff_h, 36)
         self.assertEqual(dom_cut, datetime(2026, 12, 11, 16, 15, tzinfo=BJT))
         self.assertEqual(w_end, datetime(2026, 12, 12, 6, 0, tzinfo=BJT))
-        self.assertEqual(w_start, datetime(2026, 12, 10, 15, 15, tzinfo=BJT))
+        self.assertEqual(w_start, datetime(2026, 12, 10, 4, 15, tzinfo=BJT))
 
-        # 2) Monday close automatically expands lookback to 73h
+        # 2) Monday close automatically expands lookback to 84h
         mon_now = datetime(2026, 12, 14, 16, 0, tzinfo=BJT)
         _, _, _, mon_h = resolve_causal_news_window("2026-12-14", mon_now, None)
-        self.assertEqual(mon_h, 73)
+        self.assertEqual(mon_h, 84)
 
         # 3) Noise filtering, broker-opinion quarantine, and post-close temporal barrier
         t_day = datetime(2026, 12, 11, 15, 20, tzinfo=BJT)
@@ -261,6 +262,35 @@ class CommodityCloseTests(unittest.TestCase):
         self.assertEqual(by_sym["AG0"], [])
         self.assertEqual([x.news_id for x in by_sym["CL=F"]], ["g1"])
         self.assertEqual(by_sym["CL=F"][0].session_scope, "外盘夜盘(国内15:00已收盘)")
+
+    def test_detect_daily_anomalies_excludes_quiet_varieties(self) -> None:
+        def _make_var(sym: str, name: str, last_mult: float, oi_mult: float = 1.0) -> object:
+            bars = [
+                OHLCVBar(f"2026-11-{(i % 28)+1:02d}", 100.0, 101.0, 99.0, 100.0, 10000, 50000, 100.0)
+                for i in range(29)
+            ]
+            bars.append(
+                OHLCVBar("2026-12-11", 100.0, 100.0 * max(1.01, last_mult), 100.0 * min(0.99, last_mult), 100.0 * last_mult, 20000, 50000 * oi_mult, 100.0 * last_mult)
+            )
+            t = compute_technicals({"symbol": sym, "name": name, "exchange": "SHFE", "sector": "测试"}, bars)
+            assert t is not None
+            return t
+
+        v_oil = _make_var("SC0", "原油", 0.955, 1.20)
+        v_ag = _make_var("AG0", "沪银", 0.932, 1.05)
+        v_ec = _make_var("EC0", "集运欧线", 1.051, 1.04)
+        v_ur = _make_var("UR0", "尿素", 1.015, 1.35)  # OI surge +35%
+        v_quiet1 = _make_var("AP0", "苹果", 1.002, 1.00)
+        v_quiet2 = _make_var("RU0", "天然橡胶", 0.998, 1.00)
+
+        anom = detect_daily_anomalies([v_oil, v_ag, v_ec, v_ur, v_quiet1, v_quiet2], [])  # type: ignore[list-item]
+        syms = [x.symbol for x in anom]
+        self.assertIn("AG0", syms)
+        self.assertIn("SC0", syms)
+        self.assertIn("EC0", syms)
+        self.assertIn("UR0", syms)
+        self.assertNotIn("AP0", syms)
+        self.assertNotIn("RU0", syms)
 
 
 if __name__ == "__main__":
