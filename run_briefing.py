@@ -193,13 +193,16 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = now_utc.astimezone(BJT).strftime("%Y%m%d_%H%M")
     txt_text = render_markdown(report, compact=False)
+    html_text = render_html(report)
 
-    txt_path = out_dir / f"briefing_{stamp}.txt"
+    (out_dir / f"briefing_{stamp}.txt").write_text(txt_text, encoding="utf-8")
+    (out_dir / f"briefing_{stamp}.html").write_text(html_text, encoding="utf-8")
     latest_txt = out_dir / "latest.txt"
+    latest_html = out_dir / "latest.html"
 
-    txt_path.write_text(txt_text, encoding="utf-8")
     latest_txt.write_text(txt_text, encoding="utf-8")
-    print(f"  - 已输出本地纯文本文件: {latest_txt}")
+    latest_html.write_text(html_text, encoding="utf-8")
+    print(f"  - 已输出本地文件: {latest_html} / {latest_txt}")
 
     if dry_run:
         print("[5/5] Dry-run 模式已开启，跳过外部推送与去重状态写入。")

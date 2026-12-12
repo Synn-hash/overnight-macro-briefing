@@ -215,23 +215,27 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = now_bjt.strftime("%Y%m%d_%H%M")
     txt_text = render_commodity_markdown(report)
+    html_text = render_commodity_html(report)
 
     (out_dir / f"commodity_{stamp}.txt").write_text(txt_text, encoding="utf-8")
+    (out_dir / f"commodity_{stamp}.html").write_text(html_text, encoding="utf-8")
     latest_txt = out_dir / "commodity_latest.txt"
+    latest_html = out_dir / "commodity_latest.html"
     latest_txt.write_text(txt_text, encoding="utf-8")
-    print(f"  - 已保存本地纯文本文件: {latest_txt}")
+    latest_html.write_text(html_text, encoding="utf-8")
+    print(f"  - 已保存本地文件: {latest_html} / {latest_txt}")
 
     if dry_run:
         print("[5/5] Dry-run 模式已开启，跳过邮件发送。")
         return 0
 
-    print("[5/5] 发送纯文本盘后复盘邮件...")
+    print("[5/5] 发送精简 HTML 盘后复盘邮件...")
     res = send_email_message(
         subject=build_commodity_subject(report),
         plain_body=txt_text,
-        html_body=None,
+        html_body=html_text,
         sender_display_name="光大资配石忆宁",
-        plain_only=True,
+        plain_only=False,
     )
     status_txt = "跳过" if not res.enabled else ("成功" if res.ok else "失败")
     print(f"  - [{res.channel}] {status_txt}: {res.detail}")

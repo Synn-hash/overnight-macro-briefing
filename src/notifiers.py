@@ -183,7 +183,7 @@ def send_email_message(
     plain_body: str,
     html_body: str | None = None,
     sender_display_name: str = "光大资配石忆宁",
-    plain_only: bool = True,
+    plain_only: bool = False,
 ) -> NotifyResult:
     """Send a clean plain-text email (default) or optional multipart HTML email via SMTP."""
     host = os.environ.get("SMTP_HOST", "").strip()
@@ -240,13 +240,13 @@ def send_email_message(
 
 
 def send_smtp_email(report: BriefingReport) -> NotifyResult:
-    """Send clean plain-text email via SMTP (SSL 465 or STARTTLS 587)."""
+    """Send concise responsive HTML + plain-text email via SMTP (SSL 465 or STARTTLS 587)."""
     return send_email_message(
         subject=build_subject(report),
         plain_body=render_markdown(report, compact=False),
-        html_body=None,
+        html_body=render_html(report),
         sender_display_name="光大资配石忆宁",
-        plain_only=True,
+        plain_only=False,
     )
 
 
