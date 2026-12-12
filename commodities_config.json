@@ -1,0 +1,89 @@
+{
+  "lookback_hours": 24,
+  "jin10_max_pages": 25,
+  "eastmoney_page_size": 50,
+  "eastmoney_max_pages": 2,
+  "request_timeout_seconds": 15,
+  "promo_block_keywords": [
+    "期货盯盘神器",
+    "金十VIP",
+    "VIP专享",
+    "点击查看详情",
+    "下载金十",
+    "点击观看直播",
+    "免费领取",
+    "扫码进群",
+    "开户",
+    "点击查看详细拆解",
+    "大师复盘",
+    "一周热榜精选",
+    "风险提示：以上内容仅作参考"
+  ],
+  "macro_anchors": [
+    {"symbol": "DX-Y.NYB", "name": "美元指数 DXY"},
+    {"symbol": "GC=F", "name": "COMEX 黄金"},
+    {"symbol": "CL=F", "name": "WTI 原油"},
+    {"symbol": "HG=F", "name": "COMEX 铜"}
+  ],
+  "sector_order": [
+    "贵金属",
+    "有色金属",
+    "新能源金属",
+    "能源与航运",
+    "化工与橡胶",
+    "黑色金属",
+    "农产品与软商品"
+  ],
+  "varieties": [
+    {"symbol": "AU0", "name": "沪金", "exchange": "SHFE", "sector": "贵金属", "keywords": ["黄金", "沪金", "金价", "COMEX黄金", "现货黄金", "伦敦金", "央行购金"]},
+    {"symbol": "AG0", "name": "沪银", "exchange": "SHFE", "sector": "贵金属", "keywords": ["白银", "沪银", "银价", "COMEX白银", "现货白银", "伦敦银"]},
+
+    {"symbol": "CU0", "name": "沪铜", "exchange": "SHFE", "sector": "有色金属", "keywords": ["沪铜", "铜价", "伦铜", "LME铜", "精铜", "铜矿", "铜精矿", "TC", "智利铜", "秘鲁铜"]},
+    {"symbol": "AL0", "name": "沪铝", "exchange": "SHFE", "sector": "有色金属", "keywords": ["沪铝", "铝价", "伦铝", "电解铝", "铝土矿", "铝锭"]},
+    {"symbol": "ZN0", "name": "沪锌", "exchange": "SHFE", "sector": "有色金属", "keywords": ["沪锌", "锌价", "伦锌", "锌矿", "精炼锌"]},
+    {"symbol": "NI0", "name": "沪镍", "exchange": "SHFE", "sector": "有色金属", "keywords": ["沪镍", "镍价", "伦镍", "镍矿", "印尼镍", "不锈钢"]},
+    {"symbol": "SN0", "name": "沪锡", "exchange": "SHFE", "sector": "有色金属", "keywords": ["沪锡", "锡价", "伦锡", "锡矿", "缅甸锡", "佤邦"]},
+    {"symbol": "AO0", "name": "氧化铝", "exchange": "SHFE", "sector": "有色金属", "keywords": ["氧化铝", "铝土矿", "几内亚铝土矿"]},
+
+    {"symbol": "LC0", "name": "碳酸锂", "exchange": "GFEX", "sector": "新能源金属", "keywords": ["碳酸锂", "锂矿", "锂辉石", "锂云母", "锂盐", "电池级碳酸锂"]},
+    {"symbol": "SI0", "name": "工业硅", "exchange": "GFEX", "sector": "新能源金属", "keywords": ["工业硅", "多晶硅", "有机硅", "光伏硅料"]},
+
+    {"symbol": "SC0", "name": "原油", "exchange": "INE", "sector": "能源与航运", "keywords": ["原油", "油价", "WTI", "布伦特", "OPEC", "欧佩克", "EIA", "API原油", "炼厂", "石油"]},
+    {"symbol": "FU0", "name": "燃油", "exchange": "SHFE", "sector": "能源与航运", "keywords": ["燃料油", "燃油", "高硫燃油", "船用油"]},
+    {"symbol": "LU0", "name": "低硫燃油", "exchange": "INE", "sector": "能源与航运", "keywords": ["低硫燃料油", "低硫燃油", "保税船燃"]},
+    {"symbol": "EC0", "name": "集运欧线", "exchange": "INE", "sector": "能源与航运", "keywords": ["集运", "欧线", "红海", "苏伊士", "胡塞", "运价", "SCFI", "马士基", "船运"]},
+
+    {"symbol": "TA0", "name": "PTA", "exchange": "CZCE", "sector": "化工与橡胶", "keywords": ["PTA", "聚酯", "涤纶", "织造"]},
+    {"symbol": "PX0", "name": "对二甲苯", "exchange": "CZCE", "sector": "化工与橡胶", "keywords": ["对二甲苯", "PX", "芳烃", "石脑油"]},
+    {"symbol": "MA0", "name": "甲醇", "exchange": "CZCE", "sector": "化工与橡胶", "keywords": ["甲醇", "伊朗甲醇", "煤制甲醇", "MTO", "烯烃"]},
+    {"symbol": "SA0", "name": "纯碱", "exchange": "CZCE", "sector": "化工与橡胶", "keywords": ["纯碱", "重碱", "轻碱", "碱厂", "光伏玻璃"]},
+    {"symbol": "FG0", "name": "玻璃", "exchange": "CZCE", "sector": "化工与橡胶", "keywords": ["玻璃", "浮法玻璃", "沙河玻璃", "冷修", "产线"]},
+    {"symbol": "V0", "name": "PVC", "exchange": "DCE", "sector": "化工与橡胶", "keywords": ["PVC", "电石", "聚氯乙烯"]},
+    {"symbol": "EG0", "name": "乙二醇", "exchange": "DCE", "sector": "化工与橡胶", "keywords": ["乙二醇", "MEG", "华东港口乙二醇"]},
+    {"symbol": "PP0", "name": "聚丙烯", "exchange": "DCE", "sector": "化工与橡胶", "keywords": ["聚丙烯", "PP", "PDH"]},
+    {"symbol": "L0", "name": "塑料", "exchange": "DCE", "sector": "化工与橡胶", "keywords": ["聚乙烯", "塑料", "LLDPE", "农膜"]},
+    {"symbol": "RU0", "name": "天然橡胶", "exchange": "SHFE", "sector": "化工与橡胶", "keywords": ["橡胶", "天胶", "沪胶", "泰国胶", "轮胎", "割胶"]},
+    {"symbol": "BR0", "name": "合成橡胶", "exchange": "SHFE", "sector": "化工与橡胶", "keywords": ["丁二烯", "合成橡胶", "顺丁橡胶", "BR"]},
+    {"symbol": "UR0", "name": "尿素", "exchange": "CZCE", "sector": "化工与橡胶", "keywords": ["尿素", "化肥", "印标", "复合肥", "春耕", "法检"]},
+
+    {"symbol": "RB0", "name": "螺纹钢", "exchange": "SHFE", "sector": "黑色金属", "keywords": ["螺纹钢", "螺纹", "钢材", "粗钢", "钢厂", "高炉", "电炉", "钢坯", "建材", "地产"]},
+    {"symbol": "HC0", "name": "热卷", "exchange": "SHFE", "sector": "黑色金属", "keywords": ["热卷", "热轧", "板材", "钢材出口", "制造业钢材"]},
+    {"symbol": "I0", "name": "铁矿石", "exchange": "DCE", "sector": "黑色金属", "keywords": ["铁矿石", "铁矿", "淡水河谷", "力拓", "必和必拓", "港口库存", "疏港量", "澳巴发运", "铁水"]},
+    {"symbol": "JM0", "name": "焦煤", "exchange": "DCE", "sector": "黑色金属", "keywords": ["焦煤", "炼焦煤", "蒙煤", "甘其毛都", "煤矿安监", "澳煤"]},
+    {"symbol": "J0", "name": "焦炭", "exchange": "DCE", "sector": "黑色金属", "keywords": ["焦炭", "焦化", "提涨", "提降", "焦企"]},
+    {"symbol": "SM0", "name": "锰硅", "exchange": "CZCE", "sector": "黑色金属", "keywords": ["锰硅", "硅锰", "锰矿", "铁合金"]},
+    {"symbol": "SF0", "name": "硅铁", "exchange": "CZCE", "sector": "黑色金属", "keywords": ["硅铁", "兰炭", "镁锭", "铁合金"]},
+
+    {"symbol": "M0", "name": "豆粕", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["豆粕", "大豆", "美豆", "CBOT大豆", "巴西大豆", "阿根廷大豆", "USDA", "压榨", "油厂"]},
+    {"symbol": "RM0", "name": "菜粕", "exchange": "CZCE", "sector": "农产品与软商品", "keywords": ["菜粕", "菜籽", "加菜籽", "水产饲料"]},
+    {"symbol": "Y0", "name": "豆油", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["豆油", "美豆油", "生柴", "油脂"]},
+    {"symbol": "P0", "name": "棕榈油", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["棕榈油", "MPOB", "马棕", "印尼棕榈油", "B40", "B50", "出口关税", "油脂"]},
+    {"symbol": "OI0", "name": "菜油", "exchange": "CZCE", "sector": "农产品与软商品", "keywords": ["菜油", "菜籽油", "菜籽进口"]},
+    {"symbol": "C0", "name": "玉米", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["玉米", "深加工", "中储粮", "谷物"]},
+    {"symbol": "LH0", "name": "生猪", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["生猪", "猪价", "猪肉", "能繁母猪", "出栏", "二次育肥", "牧原"]},
+    {"symbol": "JD0", "name": "鸡蛋", "exchange": "DCE", "sector": "农产品与软商品", "keywords": ["鸡蛋", "蛋价", "蛋鸡", "淘汰鸡"]},
+    {"symbol": "AP0", "name": "苹果", "exchange": "CZCE", "sector": "农产品与软商品", "keywords": ["苹果", "冷库苹果", "果农", "客商"]},
+    {"symbol": "SR0", "name": "白糖", "exchange": "CZCE", "sector": "农产品与软商品", "keywords": ["白糖", "原糖", "食糖", "巴西糖", "UNICA", "印度糖", "广西糖", "ISO"]},
+    {"symbol": "CF0", "name": "棉花", "exchange": "CZCE", "sector": "农产品与软商品", "keywords": ["棉花", "郑棉", "美棉", "新疆棉", "棉纱", "纺织"]}
+  ]
+}

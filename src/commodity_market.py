@@ -1,0 +1,593 @@
+"""Domestic commodity futures market data fetcher and quantitative technical strength engine."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from typing import Any
+
+SINA_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/128.0.0.0 Safari/537.36"
+    ),
+    "Referer": "https://finance.sina.com.cn",
+}
+
+YAHOO_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/128.0.0.0 Safari/537.36"
+    ),
+}
+
+
+@dataclass
+class OHLCVBar:
+    date: str
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    open_interest: float = 0.0
+    settle: float = 0.0
+
+
+@dataclass
+class LiveQuote:
+    symbol: str
+    name: str
+    time_str: str
+    trade_date: str
+    open: float
+    high: float
+    low: float
+    close: float
+    settle: float
+    prev_settle: float
+    volume: float
+    open_interest: float
+
+
+@dataclass
+class VarietyTechnicals:
+    symbol: str
+    name: str
+    exchange: str
+    sector: str
+    trade_date: str
+    close: float
+    chg_1d_pct: float
+    chg_5d_pct: float
+    chg_20d_pct: float
+    oi: float
+    oi_chg_pct: float
+    vol_ratio_20d: float
+    ma5: float
+    ma10: float
+    ma20: float
+    ma60: float
+    dist_ma20_pct: float
+    ma_alignment: str
+    rsi14: float
+    macd_dif: float
+    macd_dea: float
+    macd_hist: float
+    macd_signal: str
+    atr14_pct: float
+    pos_20d_pct: float
+    pos_60d_pct: float
+    high_20d: float
+    low_20d: float
+    breakout_signal: str
+    oi_flow_tag: str
+    tech_score: int  # -100 to +100
+    tech_grade: str  # 强势多头 / 偏多 / 中性震荡 / 偏空 / 强势空头
+    support: float
+    resistance: float
+    matched_news: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_prompt_dict(self) -> dict[str, Any]:
+        return {
+            "symbol": self.symbol,
+            "name": self.name,
+            "sector": self.sector,
+            "trade_date": self.trade_date,
+            "close": self.close,
+            "chg_1d_pct": round(self.chg_1d_pct, 2),
+            "chg_5d_pct": round(self.chg_5d_pct, 2),
+            "chg_20d_pct": round(self.chg_20d_pct, 2),
+            "oi_chg_pct": round(self.oi_chg_pct, 2),
+            "vol_ratio_20d": round(self.vol_ratio_20d, 2),
+            "ma_alignment": self.ma_alignment,
+            "dist_ma20_pct": round(self.dist_ma20_pct, 2),
+            "rsi14": round(self.rsi14, 1),
+            "macd_signal": self.macd_signal,
+            "pos_20d_pct": round(self.pos_20d_pct, 1),
+            "pos_60d_pct": round(self.pos_60d_pct, 1),
+            "breakout_signal": self.breakout_signal,
+            "oi_flow_tag": self.oi_flow_tag,
+            "tech_score": self.tech_score,
+            "tech_grade": self.tech_grade,
+            "support": self.support,
+            "resistance": self.resistance,
+        }
+
+
+@dataclass
+class MacroAnchorQuote:
+    symbol: str
+    name: str
+    trade_date: str
+    close: float
+    chg_1d_pct: float
+    chg_5d_pct: float
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    try:
+        f = float(val)
+        return default if (math.isnan(f) or math.isinf(f)) else f
+    except (TypeError, ValueError):
+        return default
+
+
+def parse_sina_kline_jsonp(text: str) -> list[OHLCVBar]:
+    """Parse Sina InnerFuturesNewService.getDailyKLine JSONP response."""
+    match = re.search(r"\((\[.*\])\)", text, flags=re.S)
+    if not match:
+        return []
+    raw_list = json.loads(match.group(1))
+    bars: list[OHLCVBar] = []
+    for row in raw_list:
+        close = _safe_float(row.get("c"))
+        if close <= 0:
+            continue
+        bars.append(
+            OHLCVBar(
+                date=str(row.get("d", "")).strip(),
+                open=_safe_float(row.get("o"), close),
+                high=_safe_float(row.get("h"), close),
+                low=_safe_float(row.get("l"), close),
+                close=close,
+                volume=_safe_float(row.get("v")),
+                open_interest=_safe_float(row.get("p")),
+                settle=_safe_float(row.get("s")),
+            )
+        )
+    return bars
+
+
+def parse_sina_hq_batch(text: str) -> dict[str, LiveQuote]:
+    """Parse hq.sinajs.cn/list=nf_... batch response."""
+    quotes: dict[str, LiveQuote] = {}
+    for line in text.splitlines():
+        m = re.match(r'^var hq_str_nf_([A-Za-z0-9]+)="([^"]*)";?', line.strip())
+        if not m:
+            continue
+        sym, body = m.group(1).upper(), m.group(2)
+        if not body:
+            continue
+        parts = body.split(",")
+        if len(parts) < 18:
+            continue
+        close = _safe_float(parts[8])
+        if close <= 0:
+            continue
+        quotes[sym] = LiveQuote(
+            symbol=sym,
+            name=parts[0].strip(),
+            time_str=parts[1].strip(),
+            trade_date=parts[17].strip(),
+            open=_safe_float(parts[2], close),
+            high=_safe_float(parts[3], close),
+            low=_safe_float(parts[4], close),
+            close=close,
+            settle=_safe_float(parts[9]),
+            prev_settle=_safe_float(parts[10]),
+            open_interest=_safe_float(parts[13]),
+            volume=_safe_float(parts[14]),
+        )
+    return quotes
+
+
+def merge_completed_day_bar(bars: list[OHLCVBar], quote: LiveQuote | None) -> list[OHLCVBar]:
+    """Append today's completed daytime close from hq snapshot if daily K-line lags at 16:00."""
+    if not bars or quote is None:
+        return bars
+    if not quote.trade_date or quote.trade_date <= bars[-1].date:
+        return bars
+    # Only merge a completed daytime session (settle > 0 or timestamp >= 14:55:00), never an incomplete night-only session
+    is_day_closed = quote.settle > 0 or ("145500" <= quote.time_str <= "163000")
+    if not is_day_closed:
+        return bars
+    return bars + [
+        OHLCVBar(
+            date=quote.trade_date,
+            open=quote.open,
+            high=quote.high,
+            low=quote.low,
+            close=quote.close,
+            volume=quote.volume,
+            open_interest=quote.open_interest,
+            settle=quote.settle,
+        )
+    ]
+
+
+def _sma(values: list[float], period: int) -> float:
+    if not values:
+        return 0.0
+    window = values[-period:] if len(values) >= period else values
+    return sum(window) / len(window)
+
+
+def _ema_series(values: list[float], period: int) -> list[float]:
+    if not values:
+        return []
+    k = 2.0 / (period + 1)
+    result = [values[0]]
+    for v in values[1:]:
+        result.append(v * k + result[-1] * (1.0 - k))
+    return result
+
+
+def compute_rsi14(closes: list[float], period: int = 14) -> float:
+    """Wilder's smoothed RSI(14)."""
+    if len(closes) < period + 1:
+        return 50.0
+    deltas = [closes[i] - closes[i - 1] for i in range(1, len(closes))]
+    gains = [max(d, 0.0) for d in deltas]
+    losses = [max(-d, 0.0) for d in deltas]
+
+    avg_gain = sum(gains[:period]) / period
+    avg_loss = sum(losses[:period]) / period
+    for i in range(period, len(deltas)):
+        avg_gain = (avg_gain * (period - 1) + gains[i]) / period
+        avg_loss = (avg_loss * (period - 1) + losses[i]) / period
+
+    if avg_loss == 0.0:
+        return 100.0 if avg_gain > 0 else 50.0
+    rs = avg_gain / avg_loss
+    return 100.0 - (100.0 / (1.0 + rs))
+
+
+def compute_macd(closes: list[float]) -> tuple[float, float, float, str]:
+    """Compute MACD(12, 26, 9) and classify signal."""
+    if len(closes) < 30:
+        return 0.0, 0.0, 0.0, "数据不足"
+    ema12 = _ema_series(closes, 12)
+    ema26 = _ema_series(closes, 26)
+    dif_series = [a - b for a, b in zip(ema12, ema26)]
+    dea_series = _ema_series(dif_series, 9)
+    hist_series = [(d - e) * 2.0 for d, e in zip(dif_series, dea_series)]
+
+    dif, dea, hist = dif_series[-1], dea_series[-1], hist_series[-1]
+    prev_dif, prev_dea = dif_series[-2], dea_series[-2]
+
+    if prev_dif <= prev_dea and dif > dea:
+        signal = "金叉"
+    elif prev_dif >= prev_dea and dif < dea:
+        signal = "死叉"
+    elif dif > dea and dif > 0:
+        signal = "零上多头"
+    elif dif > dea and dif <= 0:
+        signal = "零下反弹"
+    elif dif < dea and dif < 0:
+        signal = "零下空头"
+    else:
+        signal = "零上回调"
+    return dif, dea, hist, signal
+
+
+def compute_atr14_pct(bars: list[OHLCVBar], period: int = 14) -> float:
+    """Compute ATR(14) as a percentage of latest close."""
+    if len(bars) < 2 or bars[-1].close <= 0:
+        return 0.0
+    trs: list[float] = []
+    for i in range(1, len(bars)):
+        prev_c = bars[i - 1].close
+        b = bars[i]
+        tr = max(b.high - b.low, abs(b.high - prev_c), abs(b.low - prev_c))
+        trs.append(tr)
+    window = trs[-period:] if len(trs) >= period else trs
+    atr = sum(window) / len(window)
+    return (atr / bars[-1].close) * 100.0
+
+
+def compute_technicals(
+    meta: dict[str, Any],
+    bars: list[OHLCVBar],
+) -> VarietyTechnicals | None:
+    """Compute full technical indicators and transparent -100..+100 strength score."""
+    if len(bars) < 25:
+        return None
+    recent = bars[-150:]
+    closes = [b.close for b in recent]
+    latest = recent[-1]
+    prev = recent[-2]
+
+    c = latest.close
+    prev_ref = prev.settle if prev.settle > 0 else prev.close
+    chg_1d = ((c - prev_ref) / prev_ref * 100.0) if prev_ref > 0 else 0.0
+    c5 = closes[-6] if len(closes) >= 6 else closes[0]
+    c20 = closes[-21] if len(closes) >= 21 else closes[0]
+    chg_5d = ((c - c5) / c5 * 100.0) if c5 > 0 else 0.0
+    chg_20d = ((c - c20) / c20 * 100.0) if c20 > 0 else 0.0
+
+    oi_chg_pct = (
+        ((latest.open_interest - prev.open_interest) / prev.open_interest * 100.0)
+        if prev.open_interest > 0 and latest.open_interest > 0
+        else 0.0
+    )
+    avg_vol_20 = _sma([b.volume for b in recent[-21:-1]], 20)
+    vol_ratio = (latest.volume / avg_vol_20) if avg_vol_20 > 0 else 1.0
+
+    ma5 = _sma(closes, 5)
+    ma10 = _sma(closes, 10)
+    ma20 = _sma(closes, 20)
+    ma60 = _sma(closes, 60)
+    dist_ma20 = ((c - ma20) / ma20 * 100.0) if ma20 > 0 else 0.0
+
+    # Moving average alignment classification
+    if c > ma5 > ma10 > ma20 and ma20 >= ma60 * 0.995:
+        ma_alignment = "多头排列"
+        ma_score = 35
+    elif c < ma5 < ma10 < ma20 and ma20 <= ma60 * 1.005:
+        ma_alignment = "空头排列"
+        ma_score = -35
+    elif c > ma20 and ma5 >= ma20:
+        ma_alignment = "偏多结构"
+        ma_score = 18
+    elif c < ma20 and ma5 <= ma20:
+        ma_alignment = "偏空结构"
+        ma_score = -18
+    else:
+        ma_alignment = "均线缠绕"
+        ma_score = 0
+
+    rsi14 = compute_rsi14(closes)
+    dif, dea, hist, macd_signal = compute_macd(closes)
+    atr_pct = compute_atr14_pct(recent)
+
+    win20 = recent[-20:]
+    win60 = recent[-60:] if len(recent) >= 60 else recent
+    high_20d = max(b.high for b in win20)
+    low_20d = min(b.low for b in win20)
+    high_60d = max(b.high for b in win60)
+    low_60d = min(b.low for b in win60)
+
+    pos_20d = (
+        ((c - low_20d) / (high_20d - low_20d) * 100.0)
+        if high_20d > low_20d
+        else 50.0
+    )
+    pos_60d = (
+        ((c - low_60d) / (high_60d - low_60d) * 100.0)
+        if high_60d > low_60d
+        else 50.0
+    )
+
+    prev_high_20 = max(b.high for b in recent[-21:-1])
+    prev_low_20 = min(b.low for b in recent[-21:-1])
+    prev_ma20 = _sma(closes[:-1], 20)
+
+    if c >= prev_high_20:
+        breakout_signal = "突破20日新高"
+        breakout_bonus = 10
+    elif c <= prev_low_20:
+        breakout_signal = "跌破20日新低"
+        breakout_bonus = -10
+    elif prev.close <= prev_ma20 and c > ma20:
+        breakout_signal = "上穿MA20"
+        breakout_bonus = 5
+    elif prev.close >= prev_ma20 and c < ma20:
+        breakout_signal = "跌破MA20"
+        breakout_bonus = -5
+    else:
+        breakout_signal = "区间运行"
+        breakout_bonus = 0
+
+    # Momentum score (±25)
+    mom_score = 0.0
+    mom_score += max(-10.0, min(10.0, chg_5d * 2.0))
+    mom_score += max(-7.0, min(7.0, chg_20d * 0.7))
+    if macd_signal in ("金叉", "零上多头"):
+        mom_score += 8.0
+    elif macd_signal in ("死叉", "零下空头"):
+        mom_score -= 8.0
+    elif macd_signal == "零下反弹":
+        mom_score += 3.0
+    elif macd_signal == "零上回调":
+        mom_score -= 3.0
+
+    # Position & breakout score (±25)
+    pos_score = ((pos_20d - 50.0) / 50.0) * 10.0 + ((pos_60d - 50.0) / 50.0) * 5.0 + breakout_bonus
+
+    # RSI & OI-Price confirmation (±15)
+    rsi_score = max(-10.0, min(10.0, (rsi14 - 50.0) / 3.0))
+    if chg_1d >= 0.25 and oi_chg_pct >= 1.0:
+        oi_flow_tag = "增仓上行"
+        flow_score = 5.0
+    elif chg_1d <= -0.25 and oi_chg_pct >= 1.0:
+        oi_flow_tag = "增仓下行"
+        flow_score = -5.0
+    elif chg_1d >= 0.25 and oi_chg_pct <= -1.0:
+        oi_flow_tag = "减仓反弹"
+        flow_score = 1.0
+    elif chg_1d <= -0.25 and oi_chg_pct <= -1.0:
+        oi_flow_tag = "减仓回调"
+        flow_score = -1.0
+    else:
+        oi_flow_tag = "量仓平稳"
+        flow_score = 0.0
+
+    raw_score = ma_score + mom_score + pos_score + rsi_score + flow_score
+    tech_score = int(round(max(-100.0, min(100.0, raw_score))))
+
+    if tech_score >= 45:
+        tech_grade = "强势多头"
+    elif tech_score >= 15:
+        tech_grade = "偏多"
+    elif tech_score > -15:
+        tech_grade = "中性震荡"
+    elif tech_score > -45:
+        tech_grade = "偏空"
+    else:
+        tech_grade = "强势空头"
+
+    # Key support & resistance levels
+    support = round(min(ma20, c) if c > ma20 else low_20d, 2)
+    resistance = round(high_20d if c >= ma20 else max(ma20, c), 2)
+
+    return VarietyTechnicals(
+        symbol=meta["symbol"],
+        name=meta["name"],
+        exchange=meta["exchange"],
+        sector=meta["sector"],
+        trade_date=latest.date,
+        close=round(c, 2),
+        chg_1d_pct=chg_1d,
+        chg_5d_pct=chg_5d,
+        chg_20d_pct=chg_20d,
+        oi=latest.open_interest,
+        oi_chg_pct=oi_chg_pct,
+        vol_ratio_20d=vol_ratio,
+        ma5=round(ma5, 2),
+        ma10=round(ma10, 2),
+        ma20=round(ma20, 2),
+        ma60=round(ma60, 2),
+        dist_ma20_pct=dist_ma20,
+        ma_alignment=ma_alignment,
+        rsi14=rsi14,
+        macd_dif=round(dif, 3),
+        macd_dea=round(dea, 3),
+        macd_hist=round(hist, 3),
+        macd_signal=macd_signal,
+        atr14_pct=atr_pct,
+        pos_20d_pct=pos_20d,
+        pos_60d_pct=pos_60d,
+        high_20d=round(high_20d, 2),
+        low_20d=round(low_20d, 2),
+        breakout_signal=breakout_signal,
+        oi_flow_tag=oi_flow_tag,
+        tech_score=tech_score,
+        tech_grade=tech_grade,
+        support=support,
+        resistance=resistance,
+    )
+
+
+def _fetch_single_sina_kline(symbol: str, timeout: int = 12) -> list[OHLCVBar]:
+    url = (
+        "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/"
+        f"var%20_X=/InnerFuturesNewService.getDailyKLine?symbol={symbol}"
+    )
+    req = urllib.request.Request(url, headers=SINA_HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        text = resp.read().decode("utf-8", errors="replace")
+    return parse_sina_kline_jsonp(text)
+
+
+def _fetch_sina_hq_batch(symbols: list[str], timeout: int = 12) -> dict[str, LiveQuote]:
+    joined = ",".join(f"nf_{s}" for s in symbols)
+    url = f"https://hq.sinajs.cn/list={joined}"
+    req = urllib.request.Request(url, headers=SINA_HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        text = resp.read().decode("gbk", errors="replace")
+    return parse_sina_hq_batch(text)
+
+
+def fetch_domestic_technicals(
+    config: dict[str, Any],
+) -> tuple[list[VarietyTechnicals], list[str]]:
+    """Fetch K-lines + live quotes for all configured domestic commodities in parallel."""
+    varieties = config.get("varieties", [])
+    timeout = int(config.get("request_timeout_seconds", 15))
+    symbols = [v["symbol"] for v in varieties]
+    errors: list[str] = []
+
+    live_quotes: dict[str, LiveQuote] = {}
+    try:
+        live_quotes = _fetch_sina_hq_batch(symbols, timeout=timeout)
+    except Exception as exc:
+        errors.append(f"新浪实时快照抓取失败: {exc}")
+
+    klines: dict[str, list[OHLCVBar]] = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        future_map = {
+            pool.submit(_fetch_single_sina_kline, v["symbol"], timeout): v
+            for v in varieties
+        }
+        for fut in as_completed(future_map):
+            v = future_map[fut]
+            sym = v["symbol"]
+            try:
+                bars = fut.result()
+                klines[sym] = merge_completed_day_bar(bars, live_quotes.get(sym))
+            except Exception as exc:
+                errors.append(f"{v['name']}({sym}) K线抓取失败: {exc}")
+
+    results: list[VarietyTechnicals] = []
+    for v in varieties:
+        bars = klines.get(v["symbol"], [])
+        tech = compute_technicals(v, bars)
+        if tech is not None:
+            results.append(tech)
+        else:
+            errors.append(f"{v['name']}({v['symbol']}) 有效K线不足，跳过计算")
+
+    return results, errors
+
+
+def fetch_macro_anchors(config: dict[str, Any]) -> list[MacroAnchorQuote]:
+    """Fetch global macro & commodity anchor quotes from Yahoo Finance (best-effort)."""
+    anchors = config.get("macro_anchors", [])
+    timeout = int(config.get("request_timeout_seconds", 12))
+    quotes: list[MacroAnchorQuote] = []
+
+    for item in anchors:
+        sym = item["symbol"]
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=1mo&interval=1d"
+        try:
+            req = urllib.request.Request(url, headers=YAHOO_HEADERS)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            res = data["chart"]["result"][0]
+            timestamps = res.get("timestamp", [])
+            closes_raw = res["indicators"]["quote"][0].get("close", [])
+            paired = [
+                (ts, c)
+                for ts, c in zip(timestamps, closes_raw)
+                if c is not None and c > 0
+            ]
+            if len(paired) < 2:
+                continue
+            from datetime import datetime, timezone
+            from .models import BJT
+
+            last_ts, last_c = paired[-1]
+            prev_c = paired[-2][1]
+            c5 = paired[-6][1] if len(paired) >= 6 else paired[0][1]
+            trade_date = datetime.fromtimestamp(last_ts, tz=timezone.utc).astimezone(BJT).strftime("%Y-%m-%d")
+            quotes.append(
+                MacroAnchorQuote(
+                    symbol=sym,
+                    name=item["name"],
+                    trade_date=trade_date,
+                    close=round(float(last_c), 2),
+                    chg_1d_pct=(last_c - prev_c) / prev_c * 100.0,
+                    chg_5d_pct=(last_c - c5) / c5 * 100.0,
+                )
+            )
+        except Exception:
+            continue
+    return quotes

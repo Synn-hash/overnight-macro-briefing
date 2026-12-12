@@ -1,0 +1,63 @@
+name: Commodity Post-Close Briefing
+
+on:
+  schedule:
+    # 周一至周五 UTC 08:00 = 北京时间 16:00（国内商品收盘后）
+    - cron: "0 8 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      lookback_hours:
+        description: "金十与商品快讯回溯小时数（默认 24）"
+        required: false
+        default: "24"
+        type: string
+      force:
+        description: "周末或节假日强制执行（忽略非交易日跳过）"
+        required: false
+        default: true
+        type: boolean
+      dry_run:
+        description: "仅生成存档不发邮件（调试用）"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  run-commodity-close:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run domestic commodity post-close briefing
+        env:
+          COMMODITY_LOOKBACK_HOURS: ${{ inputs.lookback_hours || '24' }}
+          COMMODITY_LLM_MODEL: gemini-4-neon
+          SKIP_NON_TRADING_DAY: ${{ github.event_name == 'schedule' && 'true' || (inputs.force && 'false' || 'true') }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+        run: python run_commodity_close.py
+
+      - name: Upload commodity briefing artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: commodity-close-briefing-${{ github.run_id }}
+          path: output/
+          retention-days: 14

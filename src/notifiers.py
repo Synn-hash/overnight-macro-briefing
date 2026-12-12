@@ -177,8 +177,14 @@ def send_serverchan_wechat(report: BriefingReport) -> NotifyResult:
         return NotifyResult("个人微信 (Server酱)", True, False, f"发送异常: {exc}")
 
 
-def send_smtp_email(report: BriefingReport) -> NotifyResult:
-    """Send responsive HTML + plain-text email via SMTP (SSL 465 or STARTTLS 587)."""
+def send_email_message(
+    *,
+    subject: str,
+    plain_body: str,
+    html_body: str,
+    sender_display_name: str = "隔夜宏观信息流",
+) -> NotifyResult:
+    """Send a generic multipart plain+HTML email using configured SMTP env vars."""
     host = os.environ.get("SMTP_HOST", "").strip()
     user = os.environ.get("SMTP_USER", "").strip()
     password = os.environ.get("SMTP_PASS", "").strip()
@@ -197,12 +203,10 @@ def send_smtp_email(report: BriefingReport) -> NotifyResult:
     recipients = [addr.strip() for addr in recipients_raw.split(",") if addr.strip()]
 
     msg = MIMEMultipart("alternative")
-    msg["Subject"] = Header(build_subject(report), "utf-8")
-    msg["From"] = formataddr((str(Header("隔夜宏观信息流", "utf-8")), sender))
+    msg["Subject"] = Header(subject, "utf-8")
+    msg["From"] = formataddr((str(Header(sender_display_name, "utf-8")), sender))
     msg["To"] = ", ".join(recipients)
 
-    plain_body = render_markdown(report, compact=False)
-    html_body = render_html(report)
     msg.attach(MIMEText(plain_body, "plain", "utf-8"))
     msg.attach(MIMEText(html_body, "html", "utf-8"))
 
@@ -226,6 +230,16 @@ def send_smtp_email(report: BriefingReport) -> NotifyResult:
         )
     except Exception as exc:
         return NotifyResult("电子邮件 (SMTP)", True, False, f"发送异常: {exc}")
+
+
+def send_smtp_email(report: BriefingReport) -> NotifyResult:
+    """Send responsive HTML + plain-text email via SMTP (SSL 465 or STARTTLS 587)."""
+    return send_email_message(
+        subject=build_subject(report),
+        plain_body=render_markdown(report, compact=False),
+        html_body=render_html(report),
+        sender_display_name="隔夜宏观信息流",
+    )
 
 
 def send_telegram_bot(report: BriefingReport) -> NotifyResult:
