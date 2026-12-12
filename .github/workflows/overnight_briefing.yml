@@ -1,0 +1,69 @@
+name: Overnight Macro Briefing
+
+on:
+  schedule:
+    # 每天 UTC 00:00 = 北京时间 08:00（含周末突发声明）
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+    inputs:
+      lookback_hours:
+        description: "回溯小时数（默认 24）"
+        required: false
+        default: "24"
+        type: string
+      dry_run:
+        description: "仅生成不推送（调试用）"
+        required: false
+        default: false
+        type: boolean
+      no_llm:
+        description: "跳过大模型，仅原文直出"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  run-briefing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run overnight macro briefing pipeline
+        env:
+          LOOKBACK_HOURS: ${{ inputs.lookback_hours || '24' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          DISABLE_LLM: ${{ inputs.no_llm || false }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          PUSHPLUS_TOPIC: ${{ secrets.PUSHPLUS_TOPIC }}
+          SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python run_briefing.py
+
+      - name: Upload briefing artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: overnight-briefing-${{ github.run_id }}
+          path: output/
+          retention-days: 14

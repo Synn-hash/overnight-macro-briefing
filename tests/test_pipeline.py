@@ -1,0 +1,219 @@
+"""Unit tests for the overnight macro intelligence briefing pipeline."""
+
+from __future__ import annotations
+
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from src.fetchers import (
+    extract_article_excerpt,
+    parse_rss_items,
+    parse_treasury_html,
+)
+from src.formatter import build_subject, render_html, render_markdown
+from src.models import NewsItem, SourceStatus
+from src.notifiers import split_text_by_utf8_bytes
+from src.processor import filter_and_organize
+from src.summarizer import build_rule_based_report
+
+
+SAMPLE_TRUMP_RSS = """<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:truth="https://truthsocial.com/ns" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:tt="https://www.trumpstruth.org/rss-extensions">
+  <channel>
+    <title>Trump's Truth</title>
+    <item>
+      <title>Tariff update on imported steel and aluminum</title>
+      <link>https://www.trumpstruth.org/statuses/1001</link>
+      <description>&lt;p&gt;We are reviewing tariff rates on imported metals effective next month.&lt;/p&gt;</description>
+      <dc:creator>Donald J. Trump</dc:creator>
+      <pubDate>Fri, 11 Dec 2026 20:00:00 +0000</pubDate>
+      <truth:originalUrl>https://truthsocial.com/@realDonaldTrump/1001</truth:originalUrl>
+      <tt:postType>original</tt:postType>
+      <tt:removed>false</tt:removed>
+    </item>
+    <item>
+      <title>RT: Someone else post</title>
+      <link>https://www.trumpstruth.org/statuses/1002</link>
+      <description>&lt;p&gt;Retruth body&lt;/p&gt;</description>
+      <pubDate>Fri, 11 Dec 2026 19:00:00 +0000</pubDate>
+      <truth:originalUrl>https://truthsocial.com/@realDonaldTrump/1002</truth:originalUrl>
+      <tt:postType>retruth</tt:postType>
+      <tt:removed>false</tt:removed>
+    </item>
+  </channel>
+</rss>
+"""
+
+SAMPLE_FED_RSS = """\ufeff<?xml version="1.0" encoding="utf-8" ?>
+<rss version="2.0">
+  <channel>
+    <title>FRB: Speeches and Testimony</title>
+    <item>
+      <title>Cook, Continuous Improvement in Financial Stability Analysis</title>
+      <link>https://www.federalreserve.gov/newsevents/speech/cook20261211a.htm</link>
+      <description>Speech At the New York Association for Business Economics</description>
+      <pubDate>Fri, 11 Dec 2026 19:15:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Federal Reserve Board issues enforcement action against small bank</title>
+      <link>https://www.federalreserve.gov/newsevents/pressreleases/enf20261211a.htm</link>
+      <description>Routine enforcement order</description>
+      <pubDate>Fri, 11 Dec 2026 18:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>
+"""
+
+SAMPLE_TREASURY_HTML = """
+<div>
+  <span class=date-format><time datetime=2026-12-11T21:30:00Z class=datetime>December 11, 2026</time></span>
+  <span></span>
+  <h3 class=featured-stories__headline><a href=/news/press-releases/sb0711/ hreflang=en>Treasury Announces Quarterly Refunding Guidance</a></h3>
+</div>
+"""
+
+
+class PipelineTests(unittest.TestCase):
+    def test_parse_trump_truth_filters_retruths_and_uses_original_url(self) -> None:
+        items = parse_rss_items(
+            SAMPLE_TRUMP_RSS,
+            category="trump",
+            source_name="Trump Truth Social Archive",
+            is_official=True,
+            is_trump_truth=True,
+            include_retruths=False,
+        )
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].url, "https://truthsocial.com/@realDonaldTrump/1001")
+        self.assertIn("tariff rates", items[0].summary)
+
+    def test_parse_fed_rss_handles_bom_and_excludes_keywords(self) -> None:
+        items = parse_rss_items(
+            SAMPLE_FED_RSS,
+            category="fed",
+            source_name="Federal Reserve",
+            is_official=True,
+            exclude_title_keywords=["enforcement action"],
+        )
+        self.assertEqual(len(items), 1)
+        self.assertIn("Cook", items[0].title)
+
+    def test_parse_treasury_unquoted_html(self) -> None:
+        items = parse_treasury_html(
+            SAMPLE_TREASURY_HTML,
+            source_name="U.S. Treasury Press Releases",
+        )
+        self.assertEqual(len(items), 1)
+        self.assertEqual(
+            items[0].url, "https://home.treasury.gov/news/press-releases/sb0711/"
+        )
+        self.assertEqual(items[0].published_at.year, 2026)
+
+    def test_extract_article_excerpt(self) -> None:
+        fake_html = (
+            '<div class="field--name-field-news-body">'
+            "<p>For Immediate Release</p>"
+            "<p>For release at 11:45 a.m. EST <!-- Share --> text</p>"
+            "<p>WASHINGTON - <!-- comment --> The U.S. Treasury today announced stable coupon auction sizes across tenors for the upcoming quarter.</p>"
+            "</div>"
+        )
+        excerpt = extract_article_excerpt(fake_html, site="treasury")
+        self.assertIn("stable coupon auction sizes", excerpt)
+        self.assertNotIn("For Immediate Release", excerpt)
+        self.assertNotIn("-->", excerpt)
+
+    def test_trump_long_title_truncated_even_when_creator_present(self) -> None:
+        long_title = "Tariff " * 40
+        rss = SAMPLE_TRUMP_RSS.replace(
+            "Tariff update on imported steel and aluminum", long_title
+        )
+        items = parse_rss_items(
+            rss,
+            category="trump",
+            source_name="Trump Truth Social Archive",
+            is_official=True,
+            is_trump_truth=True,
+        )
+        self.assertEqual(len(items), 1)
+        self.assertLessEqual(len(items[0].title), 120)
+        self.assertTrue(items[0].title.endswith("..."))
+
+    def test_window_filtering_and_deduplication(self) -> None:
+        now = datetime(2026, 12, 12, 0, 0, tzinfo=timezone.utc)
+        official = NewsItem(
+            item_id="1",
+            category="fed",
+            title="Fed Governor Cook discusses financial stability analysis in New York",
+            url="https://www.federalreserve.gov/a",
+            published_at=now - timedelta(hours=4),
+            source_name="Federal Reserve",
+            is_official=True,
+        )
+        duplicate_media = NewsItem(
+            item_id="2",
+            category="fed",
+            title="Fed Governor Cook discusses financial stability analysis in New York speech",
+            url="https://news.google.com/b",
+            published_at=now - timedelta(hours=3),
+            source_name="Reuters",
+            is_official=False,
+        )
+        too_old = NewsItem(
+            item_id="3",
+            category="fed",
+            title="Old Fed statement from last week",
+            url="https://www.federalreserve.gov/old",
+            published_at=now - timedelta(hours=48),
+            source_name="Federal Reserve",
+            is_official=True,
+        )
+
+        grouped = filter_and_organize(
+            [duplicate_media, official, too_old],
+            window_start=now - timedelta(hours=24),
+            window_end=now,
+            config={"max_items_per_category": {"fed": 10}, "max_supplemental_per_category": 5},
+        )
+        self.assertEqual(len(grouped["fed"]), 1)
+        self.assertTrue(grouped["fed"][0].is_official)
+
+    def test_utf8_byte_splitter_respects_wecom_limit(self) -> None:
+        long_md = "\n".join(f"- 第 {i} 条宏观政策摘要内容测试" * 4 for i in range(60))
+        chunks = split_text_by_utf8_bytes(long_md, max_bytes=1200)
+        self.assertGreater(len(chunks), 1)
+        for chunk in chunks:
+            self.assertLessEqual(len(chunk.encode("utf-8")), 1250)
+
+    def test_rule_based_report_renders_markdown_and_html(self) -> None:
+        now = datetime(2026, 12, 12, 0, 0, tzinfo=timezone.utc)
+        item = NewsItem(
+            item_id="abc",
+            category="treasury",
+            title="Treasury Releases Annual Report",
+            url="https://home.treasury.gov/news/press-releases/sb0710/",
+            published_at=now - timedelta(hours=5),
+            source_name="U.S. Treasury",
+            is_official=True,
+            summary="The Council voted unanimously to update guidance.",
+        )
+        report = build_rule_based_report(
+            grouped_items={"trump": [], "fed": [], "treasury": [item]},
+            source_statuses=[
+                SourceStatus("treasury", "U.S. Treasury", "https://home.treasury.gov", True, 1)
+            ],
+            generated_at=now,
+            window_start=now - timedelta(hours=24),
+            window_end=now,
+            lookback_hours=24,
+        )
+        subject = build_subject(report)
+        md = render_markdown(report)
+        html_doc = render_html(report)
+        self.assertIn("财政部1", subject)
+        self.assertIn("Treasury Releases Annual Report", md)
+        self.assertIn("<!DOCTYPE html>", html_doc)
+        self.assertIn("sb0710", html_doc)
+
+
+if __name__ == "__main__":
+    unittest.main()

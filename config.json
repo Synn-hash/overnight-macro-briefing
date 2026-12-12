@@ -1,0 +1,90 @@
+{
+  "lookback_hours": 24,
+  "fetch_article_excerpts": true,
+  "max_excerpt_chars": 1500,
+  "max_items_per_category": {
+    "trump": 15,
+    "fed": 12,
+    "treasury": 12
+  },
+  "max_supplemental_per_category": 5,
+  "request_timeout_seconds": 20,
+  "sources": {
+    "trump": {
+      "label": "特朗普动态",
+      "truth_social_rss": {
+        "enabled": true,
+        "name": "Trump Truth Social Archive",
+        "url": "https://www.trumpstruth.org/feed?limit=80",
+        "include_retruths": false
+      },
+      "supplemental_rss": [
+        {
+          "enabled": true,
+          "name": "Google News (Trump 政策与表态)",
+          "url": "https://news.google.com/rss/search?q=(%22Donald+Trump%22+OR+Trump)+(%22Truth+Social%22+OR+tariff+OR+tariffs+OR+%22Federal+Reserve%22+OR+Treasury+OR+sanctions+OR+oil+OR+China)+when:1d&hl=en-US&gl=US&ceid=US:en"
+        }
+      ]
+    },
+    "fed": {
+      "label": "美联储表态",
+      "official_rss": [
+        {
+          "enabled": true,
+          "name": "Federal Reserve Speeches & Testimony",
+          "url": "https://www.federalreserve.gov/feeds/speeches_and_testimony.xml",
+          "fetch_body": true
+        },
+        {
+          "enabled": true,
+          "name": "Federal Reserve Monetary Policy",
+          "url": "https://www.federalreserve.gov/feeds/press_monetary.xml",
+          "fetch_body": true
+        },
+        {
+          "enabled": true,
+          "name": "Federal Reserve Press Releases",
+          "url": "https://www.federalreserve.gov/feeds/press_all.xml",
+          "fetch_body": false,
+          "exclude_title_keywords": [
+            "enforcement action",
+            "prohibition",
+            "merger",
+            "bank holding company"
+          ]
+        }
+      ],
+      "supplemental_rss": [
+        {
+          "enabled": true,
+          "name": "Google News (美联储官员表态)",
+          "url": "https://news.google.com/rss/search?q=(%22Federal+Reserve%22+OR+FOMC+OR+%22Fed+Chair%22+OR+%22Fed+Governor%22+OR+%22Fed+officials%22+OR+%22New+York+Fed%22)+(speech+OR+says+OR+remarks+OR+rates+OR+inflation+OR+interview)+when:1d&hl=en-US&gl=US&ceid=US:en"
+        }
+      ]
+    },
+    "treasury": {
+      "label": "美国财政部表态",
+      "official_pages": [
+        {
+          "enabled": true,
+          "name": "U.S. Treasury Statements & Remarks",
+          "url": "https://home.treasury.gov/news/press-releases/statements-remarks",
+          "fetch_body": true
+        },
+        {
+          "enabled": true,
+          "name": "U.S. Treasury Press Releases",
+          "url": "https://home.treasury.gov/news/press-releases",
+          "fetch_body": true
+        }
+      ],
+      "supplemental_rss": [
+        {
+          "enabled": true,
+          "name": "Google News (美国财政部与财长表态)",
+          "url": "https://news.google.com/rss/search?q=(%22Treasury+Secretary%22+OR+Bessent+OR+%22U.S.+Treasury%22)+(yields+OR+debt+OR+bond+OR+dollar+OR+tariff+OR+sanctions+OR+remarks+OR+says+OR+statement)+when:1d&hl=en-US&gl=US&ceid=US:en"
+        }
+      ]
+    }
+  }
+}

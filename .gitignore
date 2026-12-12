@@ -1,0 +1,14 @@
+# 本地凭证（严禁提交到仓库）
+.env
+.env.local
+
+# 本地运行输出与去重状态缓存
+output/
+state/seen_items.json
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/

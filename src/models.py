@@ -1,0 +1,111 @@
+"""Data models for the overnight macro briefing pipeline."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+BJT = timezone(timedelta(hours=8))
+
+CATEGORY_ORDER = ("trump", "fed", "treasury")
+CATEGORY_LABELS = {
+    "trump": "特朗普动态",
+    "fed": "美联储表态",
+    "treasury": "美国财政部表态",
+}
+
+
+def format_bjt(dt: datetime | None) -> str:
+    """Format a timezone-aware datetime as Beijing Time (UTC+8)."""
+    if dt is None:
+        return "时间未知"
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(BJT).strftime("%Y-%m-%d %H:%M BJT")
+
+
+@dataclass
+class NewsItem:
+    """Normalized single event/post collected from an official or media feed."""
+
+    item_id: str
+    category: str  # "trump" | "fed" | "treasury"
+    title: str
+    url: str
+    published_at: datetime  # timezone-aware UTC
+    source_name: str
+    is_official: bool
+    summary: str = ""
+    author: str = ""
+    post_type: str = ""
+    raw_meta: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def published_bjt(self) -> str:
+        return format_bjt(self.published_at)
+
+    def to_prompt_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.item_id,
+            "category": self.category,
+            "source_tier": "一手官方源" if self.is_official else "媒体补充源",
+            "source_name": self.source_name,
+            "published_bjt": self.published_bjt,
+            "published_utc": self.published_at.astimezone(timezone.utc).strftime(
+                "%Y-%m-%d %H:%M UTC"
+            ),
+            "author": self.author,
+            "title": self.title,
+            "content": self.summary[:1200],
+            "url": self.url,
+        }
+
+
+@dataclass
+class SourceStatus:
+    """Health record for a single feed/source fetch attempt."""
+
+    category: str
+    source_name: str
+    url: str
+    ok: bool
+    fetched_count: int = 0
+    error: str = ""
+
+
+@dataclass
+class StructuredEntry:
+    """Single summarized entry rendered into Markdown and HTML briefings."""
+
+    category: str
+    time_bjt: str
+    actor: str
+    headline_zh: str
+    fact_summary: str
+    policy_bias: str
+    source_name: str
+    source_tier: str
+    url: str
+
+
+@dataclass
+class BriefingReport:
+    """Complete structured briefing output ready for multi-channel rendering."""
+
+    generated_at: datetime
+    window_start: datetime
+    window_end: datetime
+    lookback_hours: int
+    used_llm: bool
+    llm_model: str
+    executive_summary: list[str]
+    asset_implications: list[str]
+    entries_by_category: dict[str, list[StructuredEntry]]
+    raw_items_by_category: dict[str, list[NewsItem]]
+    source_statuses: list[SourceStatus]
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def total_items(self) -> int:
+        return sum(len(items) for items in self.raw_items_by_category.values())
