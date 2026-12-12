@@ -142,49 +142,45 @@ def render_markdown(report: BriefingReport, *, compact: bool = False) -> str:
 
 
 def render_html(report: BriefingReport) -> str:
-    """Render concise institutional HTML morning briefing with prominent Core Conclusions hero."""
+    """Render clean initial-style HTML morning briefing with streamlined details below Core Conclusions."""
     esc = html.escape
     date_str = format_bjt(report.generated_at)[:10]
     mode_label = report.llm_model if report.used_llm else "规则直出"
 
-    # Prominent Hero Core Conclusions (numbered pill cards)
-    hero_items: list[str] = []
-    for idx, bullet in enumerate(report.executive_summary[:4], start=1):
-        hero_items.append(
-            f'<div style="display:flex;align-items:flex-start;margin:10px 0;">'
-            f'<span style="display:inline-block;min-width:24px;height:24px;line-height:24px;text-align:center;'
-            f'border-radius:12px;background:#dc2626;color:#ffffff;font-size:12px;font-weight:700;margin-right:10px;flex-shrink:0;">0{idx}</span>'
-            f'<span style="font-size:15px;font-weight:600;color:#0f172a;line-height:1.65;">{esc(bullet)}</span>'
-            f"</div>"
-        )
+    # Initial V1 clean white Core Conclusions card
+    exec_html = "".join(
+        f'<li style="margin:7px 0;line-height:1.7;color:#1f2937;">{esc(bullet)}</li>'
+        for bullet in report.executive_summary[:4]
+    )
 
-    # Merged 09:00 Opening & Cross-Asset Callout
+    # Clean V1 slate-tinted Cross-Asset / 09:00 Opening Mapping card
     mappings = report.morning_open_mapping or report.asset_implications
     mapping_html = ""
     if mappings:
         map_rows = "".join(
-            f'<li style="margin:6px 0;font-size:13.5px;color:#1e293b;line-height:1.65;">{esc(m)}</li>'
-            for m in mappings[:5]
+            f'<li style="margin:6px 0;font-size:13.5px;color:#374151;line-height:1.65;">{esc(m)}</li>'
+            for m in mappings[:4]
         )
         mapping_html = (
-            '<div style="background:#fff7ed;border-left:4px solid #ea580c;border-top:1px solid #fed7aa;'
-            'border-right:1px solid #fed7aa;border-bottom:1px solid #fed7aa;border-radius:0 8px 8px 0;'
+            '<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;'
             'padding:14px 18px;margin-top:14px;">'
-            '<div style="font-size:14px;font-weight:700;color:#9a3412;margin-bottom:6px;">09:00 早盘开盘与跨资产提示</div>'
+            '<div style="font-size:15px;font-weight:700;color:#0f172a;margin-bottom:6px;">二、09:00 早盘开盘与跨资产提示</div>'
             f'<ul style="margin:0;padding-left:18px;">{map_rows}</ul>'
             "</div>"
         )
 
-    # Compact Global Commodities block
+    # Streamlined Global Commodities block: 1 driver line + clean compact table
     global_comm_html = ""
     if report.global_commodities:
         trade_date = report.global_commodities[0].trade_date
         comm_only = [q for q in report.global_commodities if q.group != "宏观锚"]
         up_c = sum(1 for q in comm_only if q.chg_1d_pct > 0)
         dn_c = sum(1 for q in comm_only if q.chg_1d_pct < 0)
-        notes_html = "".join(
-            f'<div style="font-size:13px;color:#334155;line-height:1.6;margin:3px 0;">• {esc(n)}</div>'
-            for n in report.commodity_commentary[:2]
+        driver_line = report.commodity_commentary[0] if report.commodity_commentary else ""
+        notes_html = (
+            f'<div style="font-size:13px;color:#374151;line-height:1.6;margin:0 0 8px;"><b>核心驱动：</b>{esc(driver_line)}</div>'
+            if driver_line
+            else ""
         )
         gc_rows: list[str] = []
         for q in report.global_commodities:
@@ -197,31 +193,31 @@ def render_html(report: BriefingReport) -> str:
                 alert_cell = '<span style="color:#9ca3af;font-size:11px;">—</span>'
             gc_rows.append(
                 "<tr>"
-                f'<td style="padding:6px 8px;border-bottom:1px solid #e5e7eb;font-size:12.5px;font-weight:600;color:#111827;white-space:nowrap;">{esc(q.name)}</td>'
-                f'<td style="padding:6px 8px;border-bottom:1px solid #e5e7eb;font-size:12.5px;text-align:right;color:#111827;">{q.close:,.2f}</td>'
-                f'<td style="padding:6px 8px;border-bottom:1px solid #e5e7eb;font-size:12.5px;text-align:right;font-weight:700;color:{c1};">{q.chg_1d_pct:+.2f}%</td>'
-                f'<td style="padding:6px 8px;border-bottom:1px solid #e5e7eb;font-size:12px;text-align:right;color:{c5};">{q.chg_5d_pct:+.2f}%</td>'
-                f'<td style="padding:6px 6px;border-bottom:1px solid #e5e7eb;text-align:center;white-space:nowrap;">{alert_cell}</td>'
-                f'<td style="padding:6px 8px;border-bottom:1px solid #e5e7eb;font-size:11.5px;color:#475569;white-space:nowrap;">{esc(q.domestic_map)}</td>'
+                f'<td style="padding:5px 8px;border-bottom:1px solid #e5e7eb;font-size:12.5px;font-weight:600;color:#111827;white-space:nowrap;">{esc(q.name)}</td>'
+                f'<td style="padding:5px 8px;border-bottom:1px solid #e5e7eb;font-size:12.5px;text-align:right;color:#111827;">{q.close:,.2f}</td>'
+                f'<td style="padding:5px 8px;border-bottom:1px solid #e5e7eb;font-size:12.5px;text-align:right;font-weight:700;color:{c1};">{q.chg_1d_pct:+.2f}%</td>'
+                f'<td style="padding:5px 8px;border-bottom:1px solid #e5e7eb;font-size:12px;text-align:right;color:{c5};">{q.chg_5d_pct:+.2f}%</td>'
+                f'<td style="padding:5px 6px;border-bottom:1px solid #e5e7eb;text-align:center;white-space:nowrap;">{alert_cell}</td>'
+                f'<td style="padding:5px 8px;border-bottom:1px solid #e5e7eb;font-size:11.5px;color:#475569;white-space:nowrap;">{esc(q.domestic_map)}</td>'
                 "</tr>"
             )
         global_comm_html = f"""
         <div style="margin-top:20px;">
-          <div style="display:flex;align-items:center;border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin-bottom:8px;">
-            <span style="font-size:15px;font-weight:700;color:#0f172a;">二、海外重点商品隔夜走势</span>
+          <div style="display:flex;align-items:center;border-bottom:2px solid #e5e7eb;padding-bottom:6px;margin-bottom:8px;">
+            <span style="font-size:15px;font-weight:700;color:#111827;">三、海外重点商品隔夜走势</span>
             <span style="margin-left:8px;font-size:11.5px;padding:2px 8px;border-radius:10px;background:#fef3c7;color:#92400e;font-weight:600;">{esc(trade_date)} · {up_c}涨{dn_c}跌</span>
           </div>
-          <div style="background:#ffffff;border:1px solid #e5e7eb;border-radius:6px;padding:10px 14px;margin-bottom:8px;">{notes_html}</div>
+          {notes_html}
           <div style="overflow-x:auto;">
             <table style="width:100%;border-collapse:collapse;background:#ffffff;border:1px solid #e5e7eb;">
               <thead>
-                <tr style="background:#1e293b;color:#ffffff;">
-                  <th style="padding:6px 8px;text-align:left;font-size:11px;">海外基准</th>
-                  <th style="padding:6px 8px;text-align:right;font-size:11px;">收盘</th>
-                  <th style="padding:6px 8px;text-align:right;font-size:11px;">隔夜 1D</th>
-                  <th style="padding:6px 8px;text-align:right;font-size:11px;">5D</th>
-                  <th style="padding:6px 6px;text-align:center;font-size:11px;">异动信号</th>
-                  <th style="padding:6px 8px;text-align:left;font-size:11px;">国内映射</th>
+                <tr style="background:#f3f4f6;">
+                  <th style="padding:6px 8px;text-align:left;font-size:11.5px;color:#374151;">海外基准</th>
+                  <th style="padding:6px 8px;text-align:right;font-size:11.5px;color:#374151;">收盘</th>
+                  <th style="padding:6px 8px;text-align:right;font-size:11.5px;color:#374151;">隔夜 1D</th>
+                  <th style="padding:6px 8px;text-align:right;font-size:11.5px;color:#374151;">5D</th>
+                  <th style="padding:6px 6px;text-align:center;font-size:11.5px;color:#374151;">异动信号</th>
+                  <th style="padding:6px 8px;text-align:left;font-size:11.5px;color:#374151;">国内映射</th>
                 </tr>
               </thead>
               <tbody>{"".join(gc_rows)}</tbody>
@@ -230,7 +226,7 @@ def render_html(report: BriefingReport) -> str:
         </div>
         """
 
-    # Compact AI Assets block
+    # Streamlined AI Assets block: 1 catalyst line + clean compact table
     ai_block_html = ""
     if report.ai_quotes:
         trade_date = report.ai_quotes[0].trade_date
@@ -238,9 +234,11 @@ def render_html(report: BriefingReport) -> str:
         up_cnt = sum(1 for q in report.ai_quotes if q.chg_1d_pct > 0)
         dn_cnt = sum(1 for q in report.ai_quotes if q.chg_1d_pct < 0)
         avg_color = _pct_color(avg_1d)
-        ai_notes_html = "".join(
-            f'<div style="font-size:13px;color:#334155;line-height:1.6;margin:3px 0;">• {esc(n)}</div>'
-            for n in report.ai_commentary[:2]
+        ai_driver = report.ai_commentary[0] if report.ai_commentary else ""
+        ai_notes_html = (
+            f'<div style="font-size:13px;color:#374151;line-height:1.6;margin:0 0 8px;"><b>核心催化：</b>{esc(ai_driver)}</div>'
+            if ai_driver
+            else ""
         )
         ai_rows: list[str] = []
         for q in report.ai_quotes:
@@ -248,8 +246,7 @@ def render_html(report: BriefingReport) -> str:
             c5 = _pct_color(q.chg_5d_pct)
             ai_rows.append(
                 "<tr>"
-                f'<td style="padding:5px 8px;border-bottom:1px solid #e5e7eb;font-size:12.5px;font-weight:600;color:#111827;">{esc(q.name)} <span style="color:#94a3b8;font-weight:400;">{esc(q.symbol)}</span></td>'
-                f'<td style="padding:5px 8px;border-bottom:1px solid #e5e7eb;font-size:11.5px;color:#64748b;">{esc(q.group)}</td>'
+                f'<td style="padding:5px 8px;border-bottom:1px solid #e5e7eb;font-size:12.5px;font-weight:600;color:#111827;">{esc(q.name)} <span style="color:#9ca3af;font-weight:400;">{esc(q.symbol)}</span></td>'
                 f'<td style="padding:5px 8px;border-bottom:1px solid #e5e7eb;font-size:12.5px;text-align:right;color:#111827;">${q.close:,.2f}</td>'
                 f'<td style="padding:5px 8px;border-bottom:1px solid #e5e7eb;font-size:12.5px;text-align:right;font-weight:700;color:{c1};">{q.chg_1d_pct:+.2f}%</td>'
                 f'<td style="padding:5px 8px;border-bottom:1px solid #e5e7eb;font-size:12px;text-align:right;color:{c5};">{q.chg_5d_pct:+.2f}%</td>'
@@ -257,20 +254,19 @@ def render_html(report: BriefingReport) -> str:
             )
         ai_block_html = f"""
         <div style="margin-top:20px;">
-          <div style="display:flex;align-items:center;border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin-bottom:8px;">
-            <span style="font-size:15px;font-weight:700;color:#0f172a;">三、AI 核心资产隔夜变化</span>
+          <div style="display:flex;align-items:center;border-bottom:2px solid #e5e7eb;padding-bottom:6px;margin-bottom:8px;">
+            <span style="font-size:15px;font-weight:700;color:#111827;">四、AI 核心资产隔夜变化</span>
             <span style="margin-left:8px;font-size:11.5px;padding:2px 8px;border-radius:10px;background:#eef2ff;color:#3730a3;font-weight:600;">{esc(trade_date)} · {up_cnt}涨{dn_cnt}跌 · 均 <span style="color:{avg_color};">{avg_1d:+.2f}%</span></span>
           </div>
-          <div style="background:#ffffff;border:1px solid #e5e7eb;border-radius:6px;padding:10px 14px;margin-bottom:8px;">{ai_notes_html}</div>
+          {ai_notes_html}
           <div style="overflow-x:auto;">
             <table style="width:100%;border-collapse:collapse;background:#ffffff;border:1px solid #e5e7eb;">
               <thead>
-                <tr style="background:#1e293b;color:#ffffff;">
-                  <th style="padding:6px 8px;text-align:left;font-size:11px;">标的</th>
-                  <th style="padding:6px 8px;text-align:left;font-size:11px;">分组</th>
-                  <th style="padding:6px 8px;text-align:right;font-size:11px;">收盘</th>
-                  <th style="padding:6px 8px;text-align:right;font-size:11px;">隔夜 1D</th>
-                  <th style="padding:6px 8px;text-align:right;font-size:11px;">5D</th>
+                <tr style="background:#f3f4f6;">
+                  <th style="padding:6px 8px;text-align:left;font-size:11.5px;color:#374151;">标的</th>
+                  <th style="padding:6px 8px;text-align:right;font-size:11.5px;color:#374151;">收盘</th>
+                  <th style="padding:6px 8px;text-align:right;font-size:11.5px;color:#374151;">隔夜 1D</th>
+                  <th style="padding:6px 8px;text-align:right;font-size:11.5px;color:#374151;">5D</th>
                 </tr>
               </thead>
               <tbody>{"".join(ai_rows)}</tbody>
@@ -279,7 +275,7 @@ def render_html(report: BriefingReport) -> str:
         </div>
         """
 
-    # Streamlined News Digest (Top 3 per category, compact single-card per section)
+    # Streamlined News Digest (Top 2 per category, 1 line per item)
     badge_colors = {
         "trump": ("#991b1b", "#fef2f2"),
         "fed": ("#1e3a8a", "#eff6ff"),
@@ -288,7 +284,7 @@ def render_html(report: BriefingReport) -> str:
     }
     news_blocks: list[str] = []
     for cat in CATEGORY_ORDER:
-        entries = report.entries_by_category.get(cat, [])[:3]
+        entries = report.entries_by_category.get(cat, [])[:2]
         if not entries:
             continue
         label = CATEGORY_LABELS[cat]
@@ -302,21 +298,21 @@ def render_html(report: BriefingReport) -> str:
                 else ""
             )
             item_html.append(
-                f'<div style="padding:8px 0;border-bottom:1px dashed #e5e7eb;">'
-                f'<div style="font-size:13.5px;font-weight:700;color:#111827;line-height:1.5;">'
+                f'<div style="padding:7px 0;border-bottom:1px dashed #e5e7eb;">'
+                f'<div style="font-size:13.5px;font-weight:600;color:#111827;line-height:1.5;">'
                 f'<span style="display:inline-block;padding:1px 6px;border-radius:3px;background:{bg};color:{fg};font-size:11px;font-weight:600;margin-right:6px;">{esc(entry.policy_bias)}</span>'
                 f'{esc(entry.headline_zh)}'
-                f'<span style="font-size:11px;color:#94a3b8;font-weight:400;margin-left:6px;">{esc(t_short)}</span>'
+                f'<span style="font-size:11px;color:#9ca3af;font-weight:400;margin-left:6px;">{esc(t_short)}</span>'
                 f"</div>"
-                f'<div style="font-size:13px;color:#374151;line-height:1.6;margin-top:3px;">'
-                f'{esc(entry.fact_summary)} <span style="font-size:11.5px;color:#64748b;">（{esc(entry.source_name)}）</span>{link_html}'
+                f'<div style="font-size:13px;color:#374151;line-height:1.58;margin-top:2px;">'
+                f'{esc(entry.fact_summary)} <span style="font-size:11px;color:#6b7280;">（{esc(entry.source_name)}）</span>{link_html}'
                 f"</div>"
                 f"</div>"
             )
         news_blocks.append(
             f'<div style="border-left:3px solid {fg};background:#ffffff;border-radius:0 6px 6px 0;'
-            f'padding:10px 14px;margin:10px 0;box-shadow:0 1px 2px rgba(0,0,0,0.03);">'
-            f'<div style="font-size:13px;font-weight:700;color:{fg};margin-bottom:2px;">{esc(label)}</div>'
+            f'padding:9px 14px;margin:10px 0;box-shadow:0 1px 2px rgba(0,0,0,0.03);">'
+            f'<div style="font-size:12.5px;font-weight:700;color:{fg};margin-bottom:2px;">{esc(label)}</div>'
             f'{"".join(item_html)}'
             f"</div>"
         )
@@ -325,12 +321,11 @@ def render_html(report: BriefingReport) -> str:
     if news_blocks:
         news_section_html = (
             '<div style="margin-top:20px;">'
-            '<div style="font-size:15px;font-weight:700;color:#0f172a;border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin-bottom:8px;">四、隔夜宏观与中东要闻精选</div>'
+            '<div style="font-size:15px;font-weight:700;color:#111827;border-bottom:2px solid #e5e7eb;padding-bottom:6px;margin-bottom:8px;">五、隔夜要闻精选</div>'
             f'{"".join(news_blocks)}'
             "</div>"
         )
 
-    # Show warning line ONLY when something failed or warned
     failed_sources = [s for s in report.source_statuses if not s.ok]
     alert_footer = ""
     if report.warnings or failed_sources:
@@ -349,20 +344,22 @@ def render_html(report: BriefingReport) -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{esc(build_subject(report))}</title>
 </head>
-<body style="margin:0;padding:0;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;">
-  <div style="max-width:760px;margin:16px auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
-    <div style="background:#0f172a;color:#ffffff;padding:20px 22px;">
-      <div style="font-size:11px;letter-spacing:1px;color:#94a3b8;text-transform:uppercase;">Morning Macro, Commodities &amp; AI Briefing</div>
-      <div style="font-size:20px;font-weight:700;margin-top:4px;">早盘精简提示｜{esc(date_str)}</div>
-      <div style="font-size:12px;color:#cbd5e1;margin-top:6px;">
-        覆盖窗口：{esc(format_bjt(report.window_start))} ～ {esc(format_bjt(report.window_end))}（近 {report.lookback_hours}h ｜ {esc(mode_label)}）
+<body style="margin:0;padding:0;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;">
+  <div style="max-width:760px;margin:20px auto;background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden;">
+    <div style="background:#0f172a;color:#ffffff;padding:22px 24px;">
+      <div style="font-size:12px;letter-spacing:1px;color:#94a3b8;text-transform:uppercase;">Overnight Macro, Commodities &amp; AI Briefing</div>
+      <div style="font-size:21px;font-weight:700;margin-top:4px;">隔夜宏观与市场早报｜{esc(date_str)}</div>
+      <div style="font-size:12px;color:#cbd5e1;margin-top:8px;">
+        覆盖窗口：{esc(format_bjt(report.window_start))} ～ {esc(format_bjt(report.window_end))}（近 {report.lookback_hours} 小时 ｜ {esc(mode_label)}）
       </div>
     </div>
 
-    <div style="padding:18px 20px;">
-      <div style="background:#ffffff;border:1px solid #cbd5e1;border-left:5px solid #dc2626;border-radius:0 8px 8px 0;padding:16px 18px;box-shadow:0 2px 6px rgba(15,23,42,0.06);">
-        <div style="font-size:13px;font-weight:700;letter-spacing:0.5px;color:#dc2626;margin-bottom:6px;">一、核心结论（30 秒速览）</div>
-        {"".join(hero_items)}
+    <div style="padding:20px 24px;">
+      <div style="background:#ffffff;border:1px solid #e5e7eb;border-radius:8px;padding:14px 18px;">
+        <div style="font-size:15px;font-weight:700;color:#0f172a;margin-bottom:6px;">一、核心结论</div>
+        <ul style="margin:0;padding-left:18px;font-size:14px;">
+          {exec_html}
+        </ul>
       </div>
 
       {mapping_html}
@@ -375,8 +372,8 @@ def render_html(report: BriefingReport) -> str:
 
       {alert_footer}
 
-      <div style="margin-top:18px;font-size:11px;color:#94a3b8;line-height:1.6;">
-        注：涨跌幅按红涨绿跌着色，行情取自 Yahoo Finance 公开日线，新闻事实以原文链接为准；开盘映射与推断仅供投研参考，不构成投资建议。
+      <div style="margin-top:18px;font-size:11px;color:#9ca3af;line-height:1.6;">
+        注：涨跌幅红涨绿跌着色，行情取自 Yahoo Finance 公开日线，事实以原文链接为准；开盘映射与推断不构成投资建议。
       </div>
     </div>
   </div>
