@@ -2,8 +2,12 @@ name: Commodity Post-Close Briefing
 
 on:
   schedule:
-    # 周一至周五 UTC 07:43 = 北京时间 15:43（国内 15:00 收盘及交易所仓单公布后，错开整点队列拥堵，确保 16:00 前送达）
+    # 周一至周五 UTC 07:43 = 北京时间 15:43 触发（国内 15:00 收盘及交易所仓单公布后，约 15:45-15:50 送达）
     - cron: "43 7 * * 1-5"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/commodity_close_briefing.yml"
   workflow_dispatch:
     inputs:
       lookback_hours:
@@ -39,6 +43,7 @@ jobs:
           python-version: "3.12"
 
       - name: Run domestic commodity post-close briefing
+        if: github.event_name != 'push'
         env:
           COMMODITY_LOOKBACK_HOURS: ${{ inputs.lookback_hours || '' }}
           COMMODITY_LLM_MODEL: gemini-4-neon
@@ -55,7 +60,7 @@ jobs:
         run: python run_commodity_close.py
 
       - name: Upload commodity briefing artifacts
-        if: always()
+        if: always() && github.event_name != 'push'
         uses: actions/upload-artifact@v4
         with:
           name: commodity-close-briefing-${{ github.run_id }}
