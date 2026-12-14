@@ -2,8 +2,8 @@ name: Commodity Post-Close Briefing
 
 on:
   schedule:
-    # 周一至周五 UTC 08:00 = 北京时间 16:00（国内商品收盘后）
-    - cron: "0 8 * * 1-5"
+    # 周一至周五 UTC 07:43 = 北京时间 15:43（国内 15:00 收盘及交易所仓单公布后，错开整点队列拥堵，确保 16:00 前送达）
+    - cron: "43 7 * * 1-5"
   workflow_dispatch:
     inputs:
       lookback_hours:
