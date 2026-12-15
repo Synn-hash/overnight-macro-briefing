@@ -18,7 +18,7 @@ on:
       force:
         description: "周末或节假日强制执行（忽略非交易日跳过）"
         required: false
-        default: true
+        default: false
         type: boolean
       dry_run:
         description: "仅生成存档不发邮件（调试用）"
