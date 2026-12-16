@@ -1,13 +1,7 @@
 name: Overnight Macro Briefing
 
 on:
-  schedule:
-    # 周一至周五 UTC 00:23 = 北京时间 08:23 触发（约 08:25-08:30 送达，避开 UTC 00:00 与 :30 整半点拥堵；周一自动回溯 48h）
-    - cron: "23 0 * * 1-5"
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/overnight_briefing.yml"
+  # 定时调度已完全交由 Google Apps Script 云端时钟通过 workflow_dispatch 精准触发（每日 08:19 BJT），禁用 GitHub 内置严重延迟的 schedule
   workflow_dispatch:
     inputs:
       lookback_hours:

@@ -1,13 +1,7 @@
 name: Commodity Post-Close Briefing
 
 on:
-  schedule:
-    # 周一至周五 UTC 07:43 = 北京时间 15:43 触发（国内 15:00 收盘及交易所仓单公布后，约 15:45-15:50 送达）
-    - cron: "43 7 * * 1-5"
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/commodity_close_briefing.yml"
+  # 定时调度已完全交由 Google Apps Script 云端时钟通过 workflow_dispatch 精准触发（每日 15:39 BJT），禁用 GitHub 内置严重延迟的 schedule
   workflow_dispatch:
     inputs:
       lookback_hours:
