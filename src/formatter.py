@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import html
+import re
 
 from .models import (
+    BJT,
     CATEGORY_LABELS,
     CATEGORY_ORDER,
     BriefingReport,
@@ -12,6 +14,44 @@ from .models import (
 )
 
 SEP = "━━━━━━━━━━━━━━━━━━━━━━━━"
+WECHAT_MORNING_DISCLAIMER = "（仅信息梳理，供内部参考，须进一步核实，不构成任何投资建议，请勿外传）"
+MAINLINE_LABELS = (
+    "宏观政策主线：",
+    "海外商品与中东地缘主线：",
+    "AI资产主线：",
+)
+
+
+def build_wechat_morning_subject(report: BriefingReport) -> str:
+    """Build clean YYMMDD subject matching the fixed WeChat morning template."""
+    yymmdd = report.generated_at.astimezone(BJT).strftime("%y%m%d")
+    return f"隔夜宏观与市场早报（{yymmdd}）"
+
+
+def render_wechat_morning_text(report: BriefingReport) -> str:
+    """Render exact fixed WeChat/email plain-text template requested by user."""
+    yymmdd = report.generated_at.astimezone(BJT).strftime("%y%m%d")
+    blocks: list[str] = [f"[太阳]隔夜宏观与市场早报（{yymmdd}）"]
+
+    strip_mainline_re = re.compile(
+        r"^(?:\d+[、.\s]*)?(?:宏观政策(?:主线)?|海外商品与(?:中东)?地缘(?:主线)?|AI\s*资产(?:主线)?)[：:]\s*"
+    )
+    for idx, raw_bullet in enumerate(report.executive_summary[:3], start=1):
+        cleaned = strip_mainline_re.sub("", raw_bullet.strip())
+        label = MAINLINE_LABELS[idx - 1] if idx <= len(MAINLINE_LABELS) else ""
+        blocks.append(f"{idx}、{label}{cleaned}")
+
+    mappings = report.morning_open_mapping or report.asset_implications
+    for raw_map in mappings[:4]:
+        m = re.sub(r"^[•\-\*\s]+", "", raw_map.strip())
+        if not m:
+            continue
+        if not m.startswith("【推断】"):
+            m = f"【推断】{m}"
+        blocks.append(m)
+
+    blocks.append(WECHAT_MORNING_DISCLAIMER)
+    return "\n\n".join(blocks) + "\n"
 
 
 def _pct_color(val: float) -> str:
@@ -373,7 +413,7 @@ def render_html(report: BriefingReport) -> str:
       {alert_footer}
 
       <div style="margin-top:18px;font-size:11px;color:#9ca3af;line-height:1.6;">
-        注：涨跌幅红涨绿跌着色，行情取自 Yahoo Finance 公开日线，事实以原文链接为准；开盘映射与推断不构成投资建议。
+        注：涨跌幅红涨绿跌着色，行情取自 Yahoo Finance 公开日线，事实以原文链接为准。（仅信息梳理，供内部参考，须进一步核实，不构成任何投资建议，请勿外传）
       </div>
     </div>
   </div>

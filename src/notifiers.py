@@ -11,12 +11,19 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from email.header import Header
+from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
 
-from .formatter import build_subject, render_html, render_markdown
-from .models import BriefingReport
+from .formatter import (
+    build_subject,
+    build_wechat_morning_subject,
+    render_html,
+    render_markdown,
+    render_wechat_morning_text,
+)
+from .models import BJT, BriefingReport
 
 
 @dataclass
@@ -93,7 +100,7 @@ def send_wecom_webhook(report: BriefingReport) -> NotifyResult:
     if not webhook_url:
         return NotifyResult("企业微信 Webhook", False, True, "未配置 WECOM_WEBHOOK_URL，已跳过")
 
-    md = render_markdown(report, compact=True)
+    md = render_wechat_morning_text(report)
     chunks = split_text_by_utf8_bytes(md, max_bytes=3750)
     try:
         for chunk in chunks:
@@ -160,8 +167,8 @@ def send_serverchan_wechat(report: BriefingReport) -> NotifyResult:
         url = f"https://sctapi.ftqq.com/{sendkey}.send"
 
     payload = {
-        "title": build_subject(report),
-        "desp": render_markdown(report, compact=False),
+        "title": build_wechat_morning_subject(report),
+        "desp": render_wechat_morning_text(report),
     }
     try:
         res = _post_json(url, payload)
@@ -182,10 +189,11 @@ def send_email_message(
     subject: str,
     plain_body: str,
     html_body: str | None = None,
+    html_attachment: tuple[str, str] | None = None,
     sender_display_name: str = "光大资配石忆宁",
     plain_only: bool = False,
 ) -> NotifyResult:
-    """Send a clean plain-text email (default) or optional multipart HTML email via SMTP."""
+    """Send plain-text email (optionally with an HTML file attachment) or multipart inline HTML email via SMTP."""
     host = os.environ.get("SMTP_HOST", "").strip()
     user = os.environ.get("SMTP_USER", "").strip()
     password = os.environ.get("SMTP_PASS", "").strip()
@@ -204,7 +212,17 @@ def send_email_message(
     display_name = os.environ.get("EMAIL_SENDER_NAME", "").strip() or sender_display_name
     recipients = [addr.strip() for addr in recipients_raw.split(",") if addr.strip()]
 
-    if plain_only or not html_body:
+    if html_attachment is not None:
+        att_filename, att_html = html_attachment
+        msg = MIMEMultipart("mixed")
+        msg.attach(MIMEText(plain_body, "plain", "utf-8"))
+        # Use application/octet-stream + RFC2047 encoded filename so webmail clients (126/iOS/Foxmail)
+        # always keep the email body pure plain-text and show the HTML strictly as a downloadable/openable attachment
+        att_part = MIMEApplication(att_html.encode("utf-8"), _subtype="octet-stream")
+        encoded_fn = Header(att_filename, "utf-8").encode()
+        att_part.add_header("Content-Disposition", "attachment", filename=encoded_fn)
+        msg.attach(att_part)
+    elif plain_only or not html_body:
         msg = MIMEText(plain_body, "plain", "utf-8")
     else:
         msg = MIMEMultipart("alternative")
@@ -227,26 +245,33 @@ def send_email_message(
                 server.ehlo()
                 server.login(user, password)
                 server.sendmail(sender, recipients, msg.as_string())
+        if html_attachment is not None:
+            mode_desc = f"纯文本正文+HTML附件，收件人 {len(recipients)} 位"
+        elif plain_only or not html_body:
+            mode_desc = f"纯文本，收件人 {len(recipients)} 位"
+        else:
+            mode_desc = f"收件人 {len(recipients)} 位"
         return NotifyResult(
             "电子邮件 (SMTP)",
             True,
             True,
-            f"发送成功（纯文本，收件人 {len(recipients)} 位）"
-            if (plain_only or not html_body)
-            else f"发送成功（收件人 {len(recipients)} 位）",
+            f"发送成功（{mode_desc}）",
         )
     except Exception as exc:
         return NotifyResult("电子邮件 (SMTP)", True, False, f"发送异常: {exc}")
 
 
 def send_smtp_email(report: BriefingReport) -> NotifyResult:
-    """Send concise responsive HTML + plain-text email via SMTP (SSL 465 or STARTTLS 587)."""
+    """Send fixed WeChat-ready plain-text body + detailed HTML attachment via SMTP."""
+    yymmdd = report.generated_at.astimezone(BJT).strftime("%y%m%d")
+    att_name = f"隔夜宏观与市场早报_{yymmdd}.html"
     return send_email_message(
-        subject=build_subject(report),
-        plain_body=render_markdown(report, compact=False),
-        html_body=render_html(report),
+        subject=build_wechat_morning_subject(report),
+        plain_body=render_wechat_morning_text(report),
+        html_body=None,
+        html_attachment=(att_name, render_html(report)),
         sender_display_name="光大资配石忆宁",
-        plain_only=False,
+        plain_only=True,
     )
 
 
@@ -258,7 +283,7 @@ def send_telegram_bot(report: BriefingReport) -> NotifyResult:
         return NotifyResult("Telegram Bot", False, True, "未配置 TELEGRAM_BOT_TOKEN/CHAT_ID，已跳过")
 
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    md = render_markdown(report, compact=True)
+    md = render_wechat_morning_text(report)
     chunks = split_text_by_utf8_bytes(md, max_bytes=3600)
     try:
         for chunk in chunks:

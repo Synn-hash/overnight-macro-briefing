@@ -12,7 +12,13 @@ from src.fetchers import (
     parse_rss_items,
     parse_treasury_html,
 )
-from src.formatter import build_subject, render_html, render_markdown
+from src.formatter import (
+    build_subject,
+    build_wechat_morning_subject,
+    render_html,
+    render_markdown,
+    render_wechat_morning_text,
+)
 from src.models import AIAssetQuote, GlobalCommodityQuote, NewsItem, SourceStatus
 from src.notifiers import split_text_by_utf8_bytes
 from src.processor import filter_and_organize
@@ -335,6 +341,27 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("英伟达 NVIDIA", txt)
         self.assertIn("<!DOCTYPE html>", html_doc)
         self.assertIn("sb0710", txt)
+
+        # Verify exact fixed WeChat plain-text morning template
+        report.executive_summary = [
+            "宏观政策主线：美联储维持鹰派立场。",
+            "海外商品与地缘主线：油价反弹。",
+            "AI 资产主线：半导体走强。",
+        ]
+        report.morning_open_mapping = [
+            "【推断】美债与美元：美元偏强。",
+            "【推断】能源化工（SC/FU/LU/PX/PTA）：能化高开。",
+            "【推断】贵金属与有色（AU/AG/CU）：金银承压。",
+            "【推断】农副软商品（M/Y/SR/CF）：窄幅震荡。",
+        ]
+        wechat_txt = render_wechat_morning_text(report)
+        self.assertEqual(build_wechat_morning_subject(report), "隔夜宏观与市场早报（261212）")
+        self.assertTrue(wechat_txt.startswith("[太阳]隔夜宏观与市场早报（261212）\n\n1、宏观政策主线：美联储维持鹰派立场。"))
+        self.assertIn("\n\n2、海外商品与中东地缘主线：油价反弹。\n\n3、AI资产主线：半导体走强。\n\n", wechat_txt)
+        self.assertNotIn("宏观政策主线：宏观政策主线：", wechat_txt)
+        self.assertTrue(
+            wechat_txt.strip().endswith("（仅信息梳理，供内部参考，须进一步核实，不构成任何投资建议，请勿外传）")
+        )
 
 
 if __name__ == "__main__":

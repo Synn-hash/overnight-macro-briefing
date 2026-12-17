@@ -16,7 +16,7 @@ from src.fetchers import (
     fetch_all_sources,
     fetch_global_commodities_and_catalysts,
 )
-from src.formatter import render_html, render_markdown
+from src.formatter import render_html, render_wechat_morning_text
 from src.models import BJT, CATEGORY_LABELS, CATEGORY_ORDER, format_bjt
 from src.notifiers import dispatch_all
 from src.processor import filter_and_organize, load_seen_state, save_seen_state
@@ -192,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = now_utc.astimezone(BJT).strftime("%Y%m%d_%H%M")
-    txt_text = render_markdown(report, compact=False)
+    txt_text = render_wechat_morning_text(report)
     html_text = render_html(report)
 
     (out_dir / f"briefing_{stamp}.txt").write_text(txt_text, encoding="utf-8")
